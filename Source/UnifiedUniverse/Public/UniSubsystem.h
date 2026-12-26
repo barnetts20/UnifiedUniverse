@@ -82,6 +82,7 @@
 #include "UniBodyFactory.h"   // D-293
 #include "UniPlanetProps.h"   // D-293
 #include "UniSpin.h"          // D-299
+#include "UniPlanetFrames.h"  // D-311: UniFrame.h and a planet's frames
 #include "UniSubsystem.generated.h"
 
 class UTextureCube;
@@ -187,6 +188,9 @@ public:
 
 	/** Universe clock (B-002): seconds since the epoch; orbits are evaluated at it. */
 	void SetTimeScale(double Scale) { TimeScale = Scale; }
+	/** D-314, a test: turn the universe about the view at these rates (degrees a second: roll, pitch,
+	 *  yaw about the world's X, Y, Z), as a pinned ship's rotation would. Zero stops it. */
+	void SetWorldSpin(const FVector& DegPerSecond);
 	double GetTimeScale() const { return TimeScale; }
 	void SetUniverseTime(double Seconds) { UniverseTime = Seconds; }
 	double GetUniverseTime() const { return UniverseTime; }
@@ -470,12 +474,23 @@ private:
 	/** Local mode's camera: anchor + its fraction + the view (D-293), the view turned into the
 	 *  universe's axes (D-299). */
 	UniCore::FCoord LocalCamera(const FVector& ViewLoc, UniCore::FVec3f& OutFrac) const;
-	/** D-299: the world's turn against the universe's axes (UniSpin.h: universal = yaw(world)): it
-	 *  follows the spin of the planet whose frame the world is in, and holds outside one. Every
-	 *  mapping between the world and the universe goes through these. */
-	UniCore::FWorldTurn WorldTurn;
-	UniCore::FVec3d ToUniversalAxes(const FVector& World) const { return WorldTurn.ToUniversal(UniCore::FVec3d{ World.X, World.Y, World.Z }); }
-	FVector ToWorldAxes(const UniCore::FVec3d& Universal) const { const UniCore::FVec3d W = WorldTurn.ToWorld(Universal); return FVector(W.X, W.Y, W.Z); }
+	/** D-311: the frames of reference (UniFrame.h), and the one the world is pinned to. For now the
+	 *  frame planet's star, orbit and surface; ships hang from them next. The world's turn against
+	 *  the universe's axes (universal = Turn(world)) follows the pinned frame and holds outside one.
+	 *  Every mapping between the world and the universe goes through these. */
+	UniCore::FFrameTree Frames;
+	UniCore::FPlanetFrames PlanetFrames;
+	UniCore::FWorldPin WorldPin;
+	/** Hang a planet's frames in the tree and pin the world to its surface (nothing in the world turns). */
+	void PinPlanetFrame(const UniCore::FActiveSystem& A, int32 Ordinal);
+	void ReleasePlanetFrame();
+	/** The world's turn as the engine's quaternion (the renderer, placeholders). */
+	FQuat WorldTurn() const { return FQuat(WorldPin.Turn.X, WorldPin.Turn.Y, WorldPin.Turn.Z, WorldPin.Turn.W); }
+	FVector WorldSpin = FVector::ZeroVector;   // D-314: uu.World.Spin, rad/s about the world's axes
+	/** D-314: turn the world about the view by uu.World.Spin (not while a planet's frame holds it). */
+	void ApplyWorldSpin(double DeltaTime, const FVector& ViewLoc);
+	UniCore::FVec3d ToUniversalAxes(const FVector& World) const { return WorldPin.ToUniversal(UniCore::FVec3d{ World.X, World.Y, World.Z }); }
+	FVector ToWorldAxes(const UniCore::FVec3d& Universal) const { const UniCore::FVec3d W = WorldPin.ToWorld(Universal); return FVector(W.X, W.Y, W.Z); }
 	/** A direction in the universe's axes as a world rotation (the controller's, facing it). */
 	FRotator WorldRotationOf(const FVector& UniversalDir) const { return ToWorldAxes(UniCore::FVec3d{ UniversalDir.X, UniversalDir.Y, UniversalDir.Z }).Rotation(); }
 	/** D-299: a planet's turn about +Z now (uu.Planet.DayHours; 0 hours: none). */

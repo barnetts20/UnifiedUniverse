@@ -346,7 +346,7 @@ void UUniSubsystem::EnableUniverse(const FString& Scene)
 		return;
 	}
 	SceneName = Scene.IsEmpty() ? TEXT("galaxy") : Scene.ToLower();
-	WorldTurn.Reset();   // D-299: a new start: the world's axes are the universe's
+	WorldPin.Reset();   // D-299: a new start: the world's axes are the universe's
 	++NebGridEpoch;   // D-252: the textures may have changed: the nebula grid rebakes
 	ClusterTuning = UniClusterCVars::Read();
 	Warp.Current = 0.0;
@@ -470,7 +470,9 @@ void UUniSubsystem::DisableUniverse()
 	ReleaseDetailedBodies();   // D-293: before the placeholders (they may be hidden for them)
 	ClearPromotion();
 	BodyFrame = FPlanetFrame();
-	WorldTurn.Reset();   // D-299
+	ReleasePlanetFrame();   // D-311
+	WorldPin.Reset();   // D-299
+	WorldSpin = FVector::ZeroVector;   // D-314
 	if (bPawnHeld) { HoldPawn(false); }
 	StartPhase = EStartPhase::None;
 	BodyFactories.Reset();
@@ -866,6 +868,7 @@ void UUniSubsystem::Tick(float DeltaTime)
 	UniverseTime += double(DeltaTime) * TimeScale;
 	FRotator ViewRot;
 	FVector ViewLoc = GetViewLocation(&ViewRot);   // updated below if the pawn is moved or re-centred this frame
+	ApplyWorldSpin(double(DeltaTime), ViewLoc);   // D-314
 	// Local mode computes camera = anchor + view location, so on entering Local the anchor is the
 	// camera MINUS the view location (else the camera jumps by the pawn offset).
 	auto AnchorFor = [this, &ViewLoc](const FUniCoord& Cam)
@@ -1336,7 +1339,7 @@ void UUniSubsystem::PushFrame()
 			BackdropDayScale);
 		bVolumeDaySkipWas = bVolumeDaySkip;
 	}
-	F.WorldYaw = WorldTurn.Yaw;                          // D-299
+	F.WorldTurn = WorldTurn();                           // D-299, D-314
 	F.bEnabled = true;
 	F.FrameNumber = FrameCounter;
 	if (bVolume && VolumeBuilder)
@@ -2303,6 +2306,27 @@ void UUniSubsystem::SetPawnMovementSuppressed(bool bSuppress)
 	else if (!bSuppress && SavedPawnMaxSpeed >= 0.0f) { M->MaxSpeed = SavedPawnMaxSpeed; SavedPawnMaxSpeed = -1.0f; }
 }
 
+void UUniSubsystem::SetWorldSpin(const FVector& DegPerSecond)
+{
+	WorldSpin = DegPerSecond * (UE_DOUBLE_PI / 180.0);
+	UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: the universe turns about the view at (%.2f, %.2f, %.2f) deg/s (roll, pitch, yaw)%s"), DegPerSecond.X, DegPerSecond.Y, DegPerSecond.Z,
+		WorldPin.IsPinned() ? TEXT("; not while a planet's frame holds the world (uu.Planet.Frame 0 lets go)") : TEXT(""));
+}
+
+void UUniSubsystem::ApplyWorldSpin(double DeltaTime, const FVector& ViewLoc)
+{
+	const double Rate = WorldSpin.Size();
+	if (Rate <= 0.0 || DeltaTime <= 0.0 || WorldPin.IsPinned()) { return; }
+	const FVector Axis = WorldSpin / Rate;
+	const UniCore::FQuatd Dq = UniCore::QAxisAngle(UniCore::FVec3d{ Axis.X, Axis.Y, Axis.Z }, Rate * DeltaTime);
+	// The anchor keeps the camera's universal place in Local mode; in Cruise the camera is its own.
+	UniCore::FCoord A = LocalAnchor.ToCore();
+	UniCore::FVec3f F{ LocalAnchorFrac.X, LocalAnchorFrac.Y, LocalAnchorFrac.Z };
+	WorldPin.TurnAbout(UniCore::FVec3d{ ViewLoc.X, ViewLoc.Y, ViewLoc.Z }, Dq, A, F);
+	LocalAnchor = FUniCoord::Make(A);
+	LocalAnchorFrac = FVector3f(F.X, F.Y, F.Z);
+}
+
 void UUniSubsystem::RecentreLocalIfNeeded(FVector& InOutViewLoc)
 {
 	if (InOutViewLoc.Size() <= kAnchorRecentre) { return; }
@@ -2313,7 +2337,7 @@ void UUniSubsystem::RecentreLocalIfNeeded(FVector& InOutViewLoc)
 	const FVector PawnLoc = Pawn->GetActorLocation();
 	const UniCore::FVec3d S = UniCore::RecentreShift(UniCore::FVec3d{ PawnLoc.X, PawnLoc.Y, PawnLoc.Z });
 	UniCore::FCoord A = LocalAnchor.ToCore();
-	if (WorldTurn.Yaw == 0.0)
+	if (WorldPin.Turn.IsIdentity())
 	{
 		UniCore::ShiftAnchor(A, S);
 	}
@@ -2419,8 +2443,8 @@ void UUniSubsystem::UpdateParallax(const FVector& ViewLoc)
 	{
 		UUniParallaxComponent* C = ParallaxComponents[I].Get();
 		if (!C) { ParallaxComponents.RemoveAtSwap(I); continue; }
-		if (MotionMode == EUniMotionMode::Local) { C->ApplyPlacementLocal(ViewLoc, Camera, CameraFraction, LocalAnchor, LocalAnchorFrac, WorldTurn.Yaw); }
-		else { C->ApplyPlacement(ViewLoc, Camera, CameraFraction, WorldTurn.Yaw); }
+		if (MotionMode == EUniMotionMode::Local) { C->ApplyPlacementLocal(ViewLoc, Camera, CameraFraction, LocalAnchor, LocalAnchorFrac, WorldTurn()); }
+		else { C->ApplyPlacement(ViewLoc, Camera, CameraFraction, WorldTurn()); }
 	}
 }
 
@@ -2492,8 +2516,8 @@ void UUniSubsystem::StartSkyJob(const UniCore::FVolumeScene& Sc)
 	const double ThetaPx = double(FUniRenderer::Get().Stats.ThetaPixelLastFrame.load());
 	const double Scale = ThetaPx * ThetaPx;
 	TSharedPtr<UniCore::FVolumeScene, ESPMode::ThreadSafe> Copy = MakeShared<UniCore::FVolumeScene, ESPMode::ThreadSafe>(Sc);
-	const double Yaw = WorldTurn.Yaw;   // D-299: the cube in the world's axes (the sky light samples it so)
-	SkyJob = Async(EAsyncExecution::ThreadPool, [Copy, N, Scale, Yaw]() { return UniCore::BuildSkyCube(*Copy, N, Scale, 2, Yaw); });
+	const UniCore::FQuatd Turn = WorldPin.Turn;   // D-299: the cube in the world's axes (the sky light samples it so)
+	SkyJob = Async(EAsyncExecution::ThreadPool, [Copy, N, Scale, Turn]() { return UniCore::BuildSkyCube(*Copy, N, Scale, 2, Turn); });
 	bSkyJob = true;
 }
 
@@ -2979,6 +3003,15 @@ namespace
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (UUniSubsystem* S = Sub(World); S && Args.Num()) { S->SetTimeScale(FCString::Atod(*Args[0])); }
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdWorldSpin(TEXT("uu.World.Spin"), TEXT("D-314: uu.World.Spin <roll> <pitch> <yaw>: turn the universe about the view at these rates (degrees a second), as standing in a turning ship would show it. No arguments: stop. Not while a planet's frame holds the world (uu.Planet.Frame 0)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (UUniSubsystem* S = Sub(World))
+			{
+				S->SetWorldSpin(FVector(Args.Num() > 0 ? FCString::Atod(*Args[0]) : 0.0, Args.Num() > 1 ? FCString::Atod(*Args[1]) : 0.0, Args.Num() > 2 ? FCString::Atod(*Args[2]) : 0.0));
+			}
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTime(TEXT("uu.Time"), TEXT("uu.Time <seconds>: set the universe clock."),

@@ -44,7 +44,7 @@ struct FUniFrameData
 	float SceneColourScale = 1.0f; // exposure units -> scene colour (lesson #36), tuned in UE
 	float BackdropScale = 1.0f;    // D-296: the backdrop's light under a planet's daytime sky (1: all of it)
 	bool bVolumeDaySkip = false;   // D-305: the day sky hides the volume: not marched (its history kept for dusk)
-	double WorldYaw = 0.0;         // D-299: the world's turn against the universe's axes about +Z (UniSpin.h: universal = yaw(world)), radians
+	FQuat4d WorldTurn = FQuat4d::Identity;   // D-299, D-314: the world's turn against the universe's axes: universal = WorldTurn(world)
 	bool bEnabled = false;
 	uint64 FrameNumber = 0;
 	// D-184: the camera's move since the previous frame (cm, now minus then), for the volume's

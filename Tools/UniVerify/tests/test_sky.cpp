@@ -89,6 +89,29 @@ UNI_TEST(sky, cube)
 		}
 	}
 	const double FluxRatio = Flux[0] / std::max(Flux[1], 1e-300);
+	// 4. D-314: the world turned by a quarter about each axis (which takes texels to texels): each
+	//    texel holds what the unturned cube shows in the universe's direction of it.
+	double WorstTurned = 0.0;
+	{
+		const int N = 8;
+		const FSkyCube Flat = BuildSkyCube(Sc, N, 1.0);
+		double Peak = 0.0;
+		for (const H::float3& B : Flat.Texels) { Peak = std::max(Peak, double(H::Uni_Luminance(B))); }
+		for (int A = 0; A < 3; ++A)
+		{
+			const FQuatd Q = QAxisAngle(FVec3d{ A == 0 ? 1.0 : 0.0, A == 1 ? 1.0 : 0.0, A == 2 ? 1.0 : 0.0 }, 0.5 * 3.141592653589793);
+			const FSkyCube T = BuildSkyCube(Sc, N, 1.0, 2, Q);
+			for (int F = 0; F < 6; ++F) for (int Y = 0; Y < N; ++Y) for (int X = 0; X < N; ++X)
+			{
+				double U, V;
+				const int Fu = D3DFace(QRotate(Q, SkyTexelDir(F, X + 0.5, Y + 0.5, N)), U, V);
+				const int Xu = std::min(int(U * N), N - 1), Yu = std::min(int(V * N), N - 1);
+				WorstTurned = std::max(WorstTurned, std::abs(double(H::Uni_Luminance(T.Texels[(size_t(F) * N + Y) * N + X])) - double(H::Uni_Luminance(Flat.Texels[(size_t(Fu) * N + Yu) * N + Xu]))) / Peak);
+			}
+		}
+	}
+	Uni::Check(2, "T2.sky.turned", "D-314 the sky light's cube in a turned world: a quarter turn about each axis shows in each texel the unturned cube's light in that direction of the universe (1e-3 of the brightest)")
+		.Pass(WorstTurned < 1e-3, Uni::Fmt("three quarter turns, 8 texels a face: worst %.1e of the brightest texel", WorstTurned));
 	Uni::Check(2, "T2.sky.cube", "D-186 sky light cube: Direct3D's face selection of 20,000 directions comes back through SkyTexelDir (1e-12); texels tile the sphere (4 pi, 1e-9); inside the Milky Way the brightest 5% of texels lie along the disc (mean |z| under 0.2), the brightest towards the centre (cos > 0.8), and 16 and 48 texels a face hold the same light (3%)")
 		.Metric("worst_dir", WorstDir).Metric("sphere", Sphere).Metric("bright_z", BrightZ).Metric("bright_centre", BrightCentre).Metric("flux_16_over_48", FluxRatio).Metric("ms_16", Ms16)
 		.Pass(WorstDir < 1e-12 && std::abs(Sphere - 4.0 * 3.141592653589793) < 1e-9 && BrightZ < 0.2 && BrightCentre > 0.8 && std::abs(FluxRatio - 1.0) < 0.03,

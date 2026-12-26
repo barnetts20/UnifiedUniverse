@@ -27,19 +27,19 @@
 namespace
 {
 	/** D-299: a direction of the view (world axes) in the universe's axes. The world turns against
-	 *  the universe by the frame's yaw about +Z (UniSpin.h: universal = yaw(world)), so every view
+	 *  the universe with the frame it is pinned to (D-314: universal = WorldTurn(world)), so every view
 	 *  basis the universe's passes use, and every one kept for next frame's history, is turned by it:
 	 *  the passes and their histories then work in the universe's axes alone. */
 	FVector UniAxis(const FUniFrameData& F, const FVector& WorldDir)
 	{
-		return F.WorldYaw == 0.0 ? WorldDir : FQuat(FVector::UpVector, F.WorldYaw).RotateVector(WorldDir);
+		return F.WorldTurn.RotateVector(WorldDir);
 	}
 
 	/** D-299: the turn from the universe's axes to the world's, as a matrix on the left of a
-	 *  translated-world matrix (row vectors: p * M turns p by -yaw). */
+	 *  translated-world matrix (row vectors: p * M turns p back). */
 	FMatrix UniToWorldMatrix(const FUniFrameData& F)
 	{
-		return F.WorldYaw == 0.0 ? FMatrix::Identity : FMatrix(FQuatRotationMatrix(FQuat(FVector::UpVector, -F.WorldYaw)));
+		return FMatrix(FQuatRotationMatrix(F.WorldTurn.Inverse()));
 	}
 }
 
@@ -1766,7 +1766,7 @@ void FUniRenderer::RenderBackdrop_RenderThread(FRDGBuilder& GraphBuilder, const 
 
 	// View basis and projection from the engine view. Camera-relative render positions are
 	// translated-world positions (PreViewTranslation = -origin) in the universe's axes, which turn
-	// against the world's by the frame's yaw (D-299: UniAxis, UniToWorldMatrix).
+	// against the world's by the frame's turn (D-299: UniAxis, UniToWorldMatrix).
 	const FVector3f Forward(UniAxis(F, View.GetViewDirection()));
 	const FVector3f Right(UniAxis(F, View.GetViewRight()));
 	const FVector3f Up(UniAxis(F, View.GetViewUp()));

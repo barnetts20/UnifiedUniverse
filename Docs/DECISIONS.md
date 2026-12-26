@@ -3067,3 +3067,71 @@ Found (the owner's log of 2026-12-02, an in-flight spawn of planet 8d61de3b, 3,2
 Not verified: UE-119.
 Reroll impact: none (when and how fast planets are built; the bakes are the same: the routing by loops reaches S1's fixed point, the solve's steps are the same steps over more frames).
 Status: built; engine test UE-119.
+
+D-311 — Nested frames of reference, and the pin (SHIPS.md §13's phase S0, first part)
+Owner, 2026-12-25 19:28: "brainstorm a bit about a genericized pattern for nested frame of reference chains ... universe has a frame as does galaxy, star system, star, planet, etc all the way down to vehicles"; 19:40: "engine solidification, genericizing core concepts - basically this conversation so far".
+- **The tree (UniFrame.h `FFrameTree`):** a frame stores only its state in its parent's axes (offset, turn, velocity, angular velocity). Nothing propagates: a moving ship changes its own link. `Resolve(A, B)` composes both up to their nearest common ancestor and differences them there; `Reparent` keeps the universal state (takeoff, docking, leaving a planet).
+- **Exact:** offsets are whole centimetres in 128 bits plus a double fraction. Through a parent that has not turned nothing is rounded. Through a turned one the arm is (measured: 2e-6 cm at 10,000 km, 3e-2 cm at 1 AU, 60 m at 1 pc), so what leaves a planet's reach is reparented from its surface to its orbit frame, which does not turn.
+- **A planet has two frames (UniPlanetFrames.h):** its orbit (does not turn: for flight) and its surface (turns: for standing on), under its star.
+- **The pin (`FWorldPin`):** the frame the UE world is bound to: universal = NodePos + (NodeRot x Mount)(world), a full turn. Pinned in place, nothing in the world turns (planets, as D-299); pinned aligned, the frame's axes become the world's (ships) and the turn every actor needs is returned.
+- **Which frame is pinned (`SelectPin`), under test:** owner, 2026-12-25 19:33: "Props inside the ship should only move if manually moved... that's why I thought the ship would be pinned as the deepest frame when the player is on it". Both policies are built: `DeepestMoving` (the innermost frame that moves in its parent: a ship in flight, in air too; a landed ship is at rest on its planet, so the planet) and `OutermostMoving` (D-287: the planet while flying in its air). The first needs the voxel planet moved and turned about the ship every frame: an engine test decides, then D-282 / D-287 are amended or kept.
+- **In the engine:** the planet's frame runs on it: the origin, the camera's axes and the planets' turns come from the tree and the pin; `FWorldTurn` stays only as the check's reference. The renderer, the placeholders and the sky light's cube still take the turn as a yaw (`WorldYaw()`), which is the whole turn while only planets are pinned. Next: a full turn there too (it also allows axial tilts), then the pin test, then a ship.
+- Seen on the way: `tests/test_spin.cpp` (T1.frame.spin, T1.frame.days: D-299, D-306) is not in this repository or its history. T1.frame.planet covers the turn, the ground and the camera against `FWorldTurn`; the length of the day and the seeded days are not covered by any test here.
+Checks: T1.frame.exact, T1.frame.resolve, T1.frame.reparent, T1.frame.planet, T1.frame.pin, T1.frame.reach (tests/test_frame.cpp; five planted errors in UniFrame.h each caught). The centre is D-293's to the bit, the camera within 5e-6 cm. The full gate was not run. Not verified: UE-120 (nothing engine-side compiled).
+Reroll impact: none.
+Status: built; engine test UE-120.
+
+D-312 — No detailed body live past the engine's coordinates
+Found in the owner's log of 2026-12-19: planet 3fcdd482's frame left for Cruise at 04:14:05.2; at 04:14:08.9 an ensure in the engine's double-float matrix origin (DoubleFloat.cpp, OriginX <= OriginMax) with a 14.1 s stall; the planet parked in the first frame after it. D-310's `uu.Planet.KeepSeconds` keeps a body live 5 s after it last qualified whatever its distance, and a detailed body is placed at its true distance (D-297), so at speed it went past what the engine's coordinates hold. Inferred from the times and the code, not reproduced.
+- **Built:** a body farther than 4e12 cm (0.27 au, about half of UE_LARGE_WORLD_MAX) is not kept live (`kMaxLiveBodyCm`); every rocky planet's lead (2000 radii) is inside it.
+Not verified: UE-120.
+Reroll impact: none.
+Status: built; engine test UE-120.
+
+D-313 — The ground of the frame planet ticks before the camera (amends D-298)
+Owner, 2026-12-25 21:23: the character is smooth on the ground and vibrates in the air, worse moving sideways; the same with `uu.TimeScale 0`. (Open since 2026-11-19, B-045.)
+Measured (`uu.PawnTrace`, a new recorder: capsule, mesh, pelvis, camera and gravity, a row a frame; 861 frames of running and jumping): the capsule moves by exactly its velocity times the frame, the mesh is fixed on it, the gravity's direction does not change; the camera is at the capsule's place of the frame before, to 1e-4 cm, on the ground and in the air. At an even 60 fps that is a constant offset. At an uneven frame (28.9 ms against 16.7) the character jumps 6 cm along and 9 cm up against the camera for one frame.
+Cause: D-298 put all the planet's actors in TG_PostUpdateWork. The character's movement ticks after what it stands on (its movement base, the terrain, kept through a jump: the trace names it in the air too), so the walker moved after the camera had been placed.
+- **Fix:** the terrain of the planet whose frame the world is in ticks in TG_PrePhysics; the rest of that planet's actors, and every actor of a planet outside the frame, stay late as D-298 needs. That planet stands still in the world, so its terrain need not wait for its place.
+- **The rule for ships:** whatever a character stands in must tick before the camera. A pinned ship is still in the world, so it can.
+Not verified: UE-121.
+Reroll impact: none.
+Status: built; engine test UE-121.
+
+D-314 — The world's turn a full rotation (SHIPS.md §11.2, phase S0)
+Owner, 2026-12-25 22:51: go ahead with the full-rotation step.
+- **What took a yaw takes the pin's whole turn:** the renderer (`FUniFrameData::WorldTurn`; every pass and its history already went through `UniAxis` and `UniToWorldMatrix`), the placeholders (`UUniParallaxComponent`), the sky light's cube (`BuildSkyCube`). Planets still turn about +Z, so nothing should look different on one; axial tilts are now possible.
+- **A way to see it, and the pin test:** `uu.World.Spin <roll> <pitch> <yaw>` (degrees a second) turns the universe about the view, as standing in a turning ship would show it (`FWorldPin::TurnAbout`). In space it shows the backdrop's passes agreeing in any attitude. Low over a planet with `uu.Planet.Frame 0` and `uu.TimeScale 0` it is D-311's open question: the voxel planet moved and turned about a still viewer every frame (its cost, its collision, shadows, TSR, the ocean and the air).
+- **Known:** the sky light's cube refreshes every `uu.SkyLightInterval` (2 s), so its light lags a fast turn. With `uu.Planet.Frame 0` the day sky does not hide the stars (D-296 is the frame planet's).
+Checks: T1.frame.turned, T2.sky.turned (new), the other T1.frame.* and T2.sky.cube unchanged. The full gate was not run. Not verified: UE-122 (nothing engine-side compiled).
+Reroll impact: none.
+Status: built; engine test UE-122.
+
+D-315 — The far planet's round holes are its terrain mesh, not its cloud (corrects D-302 and D-307's diagnosis; VoxelPlugin stage P1n)
+Owner, 2026-12-25 23:16, five screenshots flying in: the far planet white with round holes in rows; 23:18: still there with the atmosphere off, "its in the mesh geometry actually".
+Found: the terrain's dual contouring vertices stand over a sphere by up to a third of cell^2 / radius (72 km at 1,200 km cells, 2.4 km at 200 km), the cells grow with distance without limit, and the morph blends the coarsest leaves two levels coarser still. Past a couple of radii the mesh stood over a 4 km deep sea everywhere but round the points where it touches the ground: round holes on the lattice. The white is the terrain's height colours (uu.Planet.LandView) at tens of km.
+- **Built (VoxelPlugin; VoxelPlanets' STAGE_P1n_NOTES.md):** `voxel.Render.CoarsestLeafCells` (256): the ground in view is never meshed coarser than that many cells across the planet (about 42 km, 0.1 km of error at the home planet), and nothing morphs coarser than that level. About 550-750 bricks from orbit; near the ground the tree is unchanged.
+- **D-302 and D-307 stay:** they correct the far cloud's light, which is right on its own measurements, but they were not the cause of these holes. Whether far cloud needs them is to be judged again once the ground is right.
+- **Open:** D-308's far coverage (`voxel.Ocean.FarCover`) should have hidden this over the sea and the screenshots show it did not: explained in D-316.
+- D-309 (one analytic far surface) stays the plan for the far view; this makes the mesh right until then.
+Not verified: UE-123 (nothing compiled).
+Reroll impact: none (render only).
+Status: built; the owner's look 2026-12-25 23:58, after D-317: "looking good". UE-123 stays open for its other checks (cost, cracks, the handover).
+
+D-316 — The far sea is measured from its sphere, not its triangles (VoxelPlanets stage P1o)
+Owner, 2026-12-25 23:30, after D-315: better from afar; at mid range land in round patches through the sea, until the sea pops over it nearer in.
+Found: above 40 km the ocean is a sphere of 63 km flat cells whose middles lie about 190 m under the sea's level, and shallower beds stood through them; under 36 km the detailed rings take over (the pop). D-308's far coverage never acted from beyond about two radii: the camera's height it used was clamped to 10,000 km.
+- **Built:** the clamp removed; past 25 km terrain under the sea's level is drawn as sea whatever the triangles do, and the water's depth is measured from the sphere (STAGE_P1o_NOTES.md). `voxel.Ocean.FarCover 0` turns it off.
+- **Left:** wide shallow lakes from above 40 km can still show their beds.
+Not verified: UE-124 (nothing compiled).
+Reroll impact: none (render only).
+Status: built; the owner's look 2026-12-25 23:58, after D-317: "looking good". UE-124 stays open for its other checks (cost, cracks, the handover).
+
+D-317 — From about 300 km the coast is the land bake's, not the mesh's (VoxelPlanets stage P1q; amends D-308 and D-316)
+Owner, 2026-12-25 23:42: from outside the planet's frame, as it moves on its orbit, the coasts pulse a little and islets come and go.
+Found: the mesh decided the coast out to 3,800-7,600 km though its cells are coarser than the bake's from about 160-320 km, so every change of distance changed the coast; and D-308 read the bake without the sampling warp the terrain reads it through, so its coast lay beside the land's.
+- **Built:** the bake decides from 160 km, wholly from 320 (`voxel.Ocean.FarCoverDistance`, in bake cells), read through the warp; one rule for both passes (STAGE_P1q_NOTES.md). `voxel.Ocean.FarCoverCells` is gone.
+- **Cost of it:** past 320 km a coast has no detail finer than the bake's cell (7.9 km). The mesh had none there either.
+Not verified: UE-125 (nothing compiled).
+Reroll impact: none (render only).
+Status: built; the owner's look 2026-12-25 23:58, after D-317: "looking good". UE-125 stays open for its other checks (cost, cracks, the handover).

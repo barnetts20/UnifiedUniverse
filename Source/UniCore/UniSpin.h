@@ -144,7 +144,8 @@ namespace UniCore
 		return D.PeriodS > 0.0 ? SpinAngle(TimeS, D.PeriodS, D.Phase0) : 0.0;
 	}
 
-	/** The world's turn against the universe's axes (see the header). */
+	/** The world's turn against the universe's axes (see the header). D-311: the engine now keeps it as
+	 *  UniFrame.h's FWorldPin, a full turn; this yaw is the reference T1.frame.planet checks it by. */
 	struct FWorldTurn
 	{
 		double Yaw = 0.0;          // universal = RotateYaw(world, Yaw)

@@ -5,6 +5,7 @@
 
 #include "UnifiedUniverseGameModule.h"
 #include "UniPlanetProps.h"
+#include "UniSubsystem.h"   // D-313: the frame planet
 
 #include "PlanetActor.h"
 #include "PlanetGravityZone.h"
@@ -290,11 +291,19 @@ void UUniVoxelPlanetFactory::UpdateBody(AActor* Body, const FUniBodyDesc& Desc, 
 	{
 		const ETickingGroup Group = CVarUniPlanetTickLate.GetValueOnGameThread() != 0 ? TG_PostUpdateWork : TG_PrePhysics;
 		SetActorTickGroup(*P, Group);
+		// D-313: but not the ground of the planet whose frame the world is in. A character ticks
+		// after what it stands on (its movement base, which it keeps through a jump), so a late
+		// ground ticked the walker after the camera: the camera a frame behind it, a frame's step
+		// off at every uneven frame. That planet stands still in the world, so its ground need
+		// not wait for its place. Whatever is stood in must tick before the camera (ships too).
+		const UWorld* World = P->GetWorld();
+		const UUniSubsystem* Universe = World ? World->GetSubsystem<UUniSubsystem>() : nullptr;
+		const AActor* StillGround = (Universe && Universe->GetFramePlanetActor() == Body) ? static_cast<const AActor*>(P->GetTerrainActor()) : nullptr;
 		TArray<AActor*> Parts;
 		P->GetAttachedActors(Parts, true, true);
 		for (AActor* A : Parts)
 		{
-			if (A) { SetActorTickGroup(*A, Group); }
+			if (A) { SetActorTickGroup(*A, A == StillGround ? ETickingGroup(TG_PrePhysics) : Group); }
 		}
 	}
 	// D-295: its atmosphere at its own scale, once the planet has made it (D-304: normally done

@@ -35,6 +35,10 @@
 #include <algorithm>
 #include <cmath>
 
+/** D-312: the farthest a detailed body is kept live, cm (0.27 au: about half of UE_LARGE_WORLD_MAX,
+ *  past every rocky planet's lead at uu.Planet.LeadRadii's 2000 radii). */
+static constexpr double kMaxLiveBodyCm = 4.0e12;
+
 static TAutoConsoleVariable<int32> CVarUniPlanetFrame(TEXT("uu.Planet.Frame"), 1, TEXT("D-293: near a planet (Local mode) the world is its frame: its centre the origin, the planet still, the universe moving round it. 0: never (the planet moves along its orbit through the world, as before)."));
 static TAutoConsoleVariable<float> CVarUniPlanetFrameRadii(TEXT("uu.Planet.FrameRadii"), 3.0f, TEXT("D-293: the planet's frame holds within this many of its radii of its centre (entered there, left at uu.Planet.FrameExit x it)."));
 static TAutoConsoleVariable<float> CVarUniPlanetFrameExit(TEXT("uu.Planet.FrameExit"), 1.2f, TEXT("D-293: the frame is left at this many times its radius (hysteresis)."));
@@ -190,7 +194,24 @@ void UUniSubsystem::LeaveBodyFrame(const TCHAR* Why)
 	// planet (its placeholder, parked detail) moves on along its orbit through the world.
 	UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: left planet %08x's frame (%s)"), uint32(BodyFrame.Desc.PlanetSeed), Why);
 	BodyFrame = FPlanetFrame();
-	WorldTurn.Hold();   // D-299: the world keeps its turn; the planet turns on in it
+	ReleasePlanetFrame();   // D-299: the world keeps its turn; the planet turns on in it
+}
+
+void UUniSubsystem::PinPlanetFrame(const UniCore::FActiveSystem& A, int32 Ordinal)
+{
+	ReleasePlanetFrame();
+	if (Ordinal < 0 || size_t(Ordinal) >= A.Sys.Planets.size()) { return; }
+	const UniCore::FPlanet& P = A.Sys.Planets[size_t(Ordinal)];
+	PlanetFrames = UniCore::AddPlanetFrames(Frames, A.Star, P, PlanetDayOf(P), UniverseTime);
+	UniCore::FFrameState S;
+	if (Frames.Resolve(PlanetFrames.Surface, UniCore::kUniverseFrame, S)) { WorldPin.PinInPlace(PlanetFrames.Surface, S.Rot); }
+}
+
+void UUniSubsystem::ReleasePlanetFrame()
+{
+	WorldPin.Release();
+	Frames.Clear();
+	PlanetFrames = UniCore::FPlanetFrames();
 }
 
 void UUniSubsystem::UpdateBodyFrame(FVector& InOutViewLoc)
@@ -215,11 +236,18 @@ void UUniSubsystem::UpdateBodyFrame(FVector& InOutViewLoc)
 		}
 		else
 		{
-			// Follow it: the origin is its exact centre this frame (D-291), the world's axes turned
-			// with it (D-299).
+			// Follow it: the origin is the pinned frame's this frame, the planet's exact centre
+			// (D-291), and the world's axes turn with it (D-299, D-311).
+			const UniCore::FPlanet& P = Sys->Sys.Planets[size_t(BodyFrame.Ordinal)];
+			UniCore::UpdatePlanetFrames(Frames, PlanetFrames, P, PlanetDayOf(P), UniverseTime);
+			UniCore::FFrameState S;
+			if (Frames.Resolve(WorldPin.Node, UniCore::kUniverseFrame, S))
+			{
+				UniCore::ToCoord(S.Pos, O, F);
+				WorldPin.Follow(S.Rot);
+			}
 			LocalAnchor = FUniCoord::Make(O);
 			LocalAnchorFrac = FVector3f(F.X, F.Y, F.Z);
-			WorldTurn.Follow(uint32(BodyFrame.Desc.PlanetSeed), PlanetSpinNow(*Sys, BodyFrame.Ordinal));
 			return;
 		}
 	}
@@ -261,7 +289,7 @@ void UUniSubsystem::UpdateBodyFrame(FVector& InOutViewLoc)
 	BodyFrame.Desc = DescOf(*Best, BestOrdinal);
 	BodyFrame.RadiusCm = BodyFrame.Desc.RadiusCm;
 	BodyFrame.FrameRadiusCm = FrameRadii * BodyFrame.RadiusCm;
-	WorldTurn.Follow(uint32(BodyFrame.Desc.PlanetSeed), PlanetSpinNow(*Best, BestOrdinal));   // D-299: from the world's turn now, no jump
+	PinPlanetFrame(*Best, BestOrdinal);   // D-311, D-299: from the world's turn now, no jump
 	UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: entered planet %08x's frame (star %08x #%d, radius %s, %s%s, %.2f g, %s); the world moved by %s"),
 		uint32(BodyFrame.Desc.PlanetSeed), BodyFrame.StarSeed, BestOrdinal, UTF8_TO_TCHAR(UniCore::FormatDistance(BodyFrame.RadiusCm).c_str()),
 		AtmoName(BodyFrame.Desc.Atmosphere), BodyFrame.Desc.bOcean ? TEXT(", seas") : TEXT(""), BodyFrame.Desc.SurfaceGravity / UniCore::PlanetPropsConst::EarthG,
@@ -445,6 +473,10 @@ void UUniSubsystem::UpdateDetailedBodies(const FVector& ViewLoc)
 			if (D && !D->bParked && W.Seed != FrameSeed && W.GapNow > 0.0) { W.GapNow *= 1.0 - Margin; }
 		}
 	}
+	// D-312: a detailed body is placed at its true size and distance, so none may be live past what
+	// the engine's coordinates hold: a planet left at speed, kept by uu.Planet.KeepSeconds, was
+	// placed beyond them (an ensure in FDFMatrix's origin and a 14 s stall).
+	Want.RemoveAll([FrameSeed](const FWant& W) { return W.Seed != FrameSeed && W.GapNow > kMaxLiveBodyCm; });
 	Want.Sort([](const FWant& A, const FWant& B) { return A.Gap != B.Gap ? A.Gap < B.Gap : A.GapNow < B.GapNow; });
 	const int32 MaxLive = FMath::Max(1, CVarUniPlanetMaxLive.GetValueOnGameThread());
 	if (Want.Num() > MaxLive) { Want.SetNum(MaxLive); }
@@ -471,7 +503,9 @@ void UUniSubsystem::UpdateDetailedBodies(const FVector& ViewLoc)
 		}
 		// D-299: its turn in the world: its spin less the world's turn (constant for the frame
 		// planet, which the world turns with).
-		const FQuat Turn(FVector::UpVector, WorldTurn.BodyYaw(W.Seed, PlanetSpinNow(*Sys, Desc.Ordinal)));
+		const UniCore::FQuatd Tq = (W.Seed == FrameSeed && WorldPin.IsPinned()) ? WorldPin.PinnedTurn()
+			: WorldPin.BodyTurn(UniCore::QYaw(PlanetSpinNow(*Sys, Desc.Ordinal)));
+		const FQuat Turn(Tq.X, Tq.Y, Tq.Z, Tq.W);
 		FDetailedBody* D = DetailedBodies.Find(W.Seed);
 		AActor* Body = D ? D->Actor.Get() : nullptr;
 		if (!Body)
@@ -675,7 +709,7 @@ void UUniSubsystem::BeginHomeStart()
 	const UniCore::FVec3d ToPlanet = UniCore::PlanetOffset(P, UniverseTime);
 	StartCandidates = UniScenes::HomeSpawnCandidates(P.Seed, UniCore::FVec3d{ -ToPlanet.X, -ToPlanet.Y, -ToPlanet.Z });
 	// D-299: in the world's axes (the world turns with the planet from here: they stay on the ground).
-	for (UniCore::FVec3d& C : StartCandidates) { C = WorldTurn.ToWorld(C); }
+	for (UniCore::FVec3d& C : StartCandidates) { C = WorldPin.ToWorld(C); }
 	const UniCore::FVec3d Dir0 = StartCandidates.empty() ? UniCore::FVec3d{ 0.0, 0.0, 1.0 } : StartCandidates[0];
 	StartUp = FVector(Dir0.X, Dir0.Y, Dir0.Z);
 	StartSpawn = StartUp * (P.RadiusCm + 100.0 * double(FMath::Max(CVarUniHomeWaitAltitude.GetValueOnGameThread(), 10.0f)));
@@ -705,6 +739,7 @@ void UUniSubsystem::BeginHomeStart()
 	BodyFrame.Desc = DescOf(*Act, Ordinal);
 	BodyFrame.RadiusCm = P.RadiusCm;
 	BodyFrame.FrameRadiusCm = double(FMath::Max(CVarUniPlanetFrameRadii.GetValueOnGameThread(), 1.05f)) * P.RadiusCm;
+	PinPlanetFrame(*Act, Ordinal);   // D-311
 	StartPhase = EStartPhase::WaitPawn;
 	StartPhaseSince = FPlatformTime::Seconds();
 	UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: home start: star seed %u, planet #%d %08x (radius %s, %s%s, %.2f g, Teq %.0f K, %s); waiting %.0f m up for the ground (%d spawn candidates)"),

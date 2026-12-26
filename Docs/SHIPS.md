@@ -708,6 +708,8 @@ Anything more needs asking first.
 
 The current effort is design (owner, 2026-11-19). The order below is the proposal for when implementation is asked for; the travel design (§6, §7, §8) can keep evolving until phase S3.
 
+**Status (D-311, 2026-12-25):** S0 begun. The frame tree and the world's pin are built and checked offline (`UniFrame.h`, `UniPlanetFrames.h`, `T1.frame.*`), and the planet's frame runs on them (engine test UE-120). The world's turn is a full rotation in the renderer, placement and the sky light (D-314, UE-122). Under test: pinning the ship in atmosphere too (owner, 2026-12-25), which would amend §2's Body frame row and retire §4.3's framed movement and the stowed props.
+
 | Phase | Builds | Ends with |
 | --- | --- | --- |
 | **S0 Frames** | `UniFrame.h`; the subsystem's frame API; renderer frame rotation; rotated placement, light rig and sky light; plugin dependencies; the `UnifiedUniverseShip` module skeleton; GravPlugin's two approved changes | `T1.frame.*` and stills; engine check that the sky turns with a test frame |

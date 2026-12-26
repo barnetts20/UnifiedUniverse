@@ -406,5 +406,29 @@
   {
     "id": "UE-119",
     "what": "D-310: planets spawned in flight without a hitch: kept live through the lead's edge, built in the background to voxel.Planet.BuildGpuMs, bakes prepared ahead (VoxelPlanets P1m) (REVIEW_TONIGHT section 120)."
+  },
+  {
+    "id": "UE-120",
+    "what": "D-311, D-312: the planet's frame on the frame tree and the pin (UniFrame.h, UniPlanetFrames.h): the ground still, the sky turning, no jump entering or leaving; no planet kept live past the engine's coordinates in Cruise (REVIEW_TONIGHT section 121)."
+  },
+  {
+    "id": "UE-121",
+    "what": "D-313: the frame planet's terrain ticks before the camera, so the character does not vibrate against it in a jump; in Cruise a planet's atmosphere still on its terrain (REVIEW_TONIGHT section 122)."
+  },
+  {
+    "id": "UE-122",
+    "what": "D-314: the world's turn a full rotation (uu.World.Spin): the backdrop's passes agree in any attitude; low over a planet with uu.Planet.Frame 0, the voxel planet moved and turned about a still viewer: its cost and what breaks (REVIEW_TONIGHT section 123)."
+  },
+  {
+    "id": "UE-123",
+    "what": "D-315: the far planet's terrain no coarser than voxel.Render.CoarsestLeafCells in view (VoxelPlugin stage P1n): no round holes, the same coasts from 2 to 50 radii, its cost from orbit; whether voxel.Ocean.FarCover acts (REVIEW_TONIGHT section 124)."
+  },
+  {
+    "id": "UE-124",
+    "what": "D-316: no land through the sea between 40 and 8,000 km up, no pop as the rings take over, the coastline steady where the bake takes over (VoxelPlanets stage P1o; REVIEW_TONIGHT section 125); whether the 70 s freeze near the sea comes back within one build."
+  },
+  {
+    "id": "UE-125",
+    "what": "D-317: the coastline still on the planet from 320 km out while the planet moves on its orbit, one ease to the mesh's coast between 320 and 160 km, the sea's edge on the land's own (VoxelPlanets stage P1q; REVIEW_TONIGHT section 126); the cover pass's cost from orbit."
   }
 ]
