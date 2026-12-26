@@ -43,6 +43,7 @@ struct FUniFrameData
 	float ExposureBias = 0.0f;     // magnitudes added to m_exposure (brighter < 0)
 	float SceneColourScale = 1.0f; // exposure units -> scene colour (lesson #36), tuned in UE
 	float BackdropScale = 1.0f;    // D-296: the backdrop's light under a planet's daytime sky (1: all of it)
+	bool bVolumeDaySkip = false;   // D-305: the day sky hides the volume: not marched (its history kept for dusk)
 	double WorldYaw = 0.0;         // D-299: the world's turn against the universe's axes about +Z (UniSpin.h: universal = yaw(world)), radians
 	bool bEnabled = false;
 	uint64 FrameNumber = 0;
@@ -439,6 +440,7 @@ private:
 	FVector3f TemporalPrevForward = FVector3f::ZeroVector, TemporalPrevRight = FVector3f::ZeroVector, TemporalPrevUp = FVector3f::ZeroVector;
 	float TemporalPrevTanX = 1.0f, TemporalPrevTanY = 1.0f;
 	uint64 TemporalLastFrame = 0;
+	bool bTemporalDayGap = false;      // D-305: frames skipped by daylight since the history's: it reprojects across them
 	FVector4f TemporalPrevWarp = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);   // D-190: the history's warp optics
 	uint32 TemporalPhase = 0;          // the packed phase (D-208: step | N << 8)
 	uint32 TemporalStep = 0;           // D-208: counts sliced frames

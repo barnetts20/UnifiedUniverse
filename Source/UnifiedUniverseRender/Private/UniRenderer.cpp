@@ -1411,7 +1411,12 @@ void FUniRenderer::RenderVolume_RenderThread(FRDGBuilder& GraphBuilder, const FS
 	// its own size, within 2x either way: re-marching every pixel there (16x the rays at 1/16)
 	// made the frame the auto budget changed level a 100+ ms spike.
 	const bool bSizeNear = TemporalSize.X > 0 && TemporalSize.Y > 0 && MarchSize.X * 2 >= TemporalSize.X && MarchSize.X <= 2 * TemporalSize.X && MarchSize.Y * 2 >= TemporalSize.Y && MarchSize.Y <= 2 * TemporalSize.Y;
-	const bool bSlice = bTemporalOn && bHistory && bSizeNear && F.bCameraStepValid && F.FrameNumber == TemporalLastFrame + 1;
+	// D-305: frames skipped by daylight since the history's do not break it: what it holds is the
+	// far glow (parsecs and beyond), which a camera on a planet does not move against, and the
+	// view's turn is reprojected through the history's own basis; the clamp to the fresh samples
+	// corrects what changed. Resuming at dusk is then a sliced frame, not a full march (D-215).
+	const bool bFollows = F.FrameNumber == TemporalLastFrame + 1 || (bTemporalDayGap && F.FrameNumber > TemporalLastFrame);
+	const bool bSlice = bTemporalOn && bHistory && bSizeNear && F.bCameraStepValid && bFollows;
 	// D-209: why a frame was not sliced (uu.Perf), first reason only.
 	const int32 NoSlice = !bTemporalOn ? 5 : !bHistory ? 6 : !bSizeNear ? 7 : !F.bCameraStepValid ? 8 : F.FrameNumber == TemporalLastFrame ? 9 : 10;
 	// D-208: the interleave from how far the image moves a frame (march pixels): the view's turn,
@@ -1549,6 +1554,7 @@ void FUniRenderer::RenderVolume_RenderThread(FRDGBuilder& GraphBuilder, const FS
 		TemporalPrevTanX = TanX;
 		TemporalPrevTanY = TanY;
 		TemporalLastFrame = F.FrameNumber;
+		bTemporalDayGap = false;   // D-305
 		TemporalPrevWarp = WarpVelBetaOf(F);   // D-190
 		TemporalPhase = Phase;
 		TemporalBeforeTSR = bBeforeTSR;   // D-246
@@ -1651,8 +1657,9 @@ bool FUniRenderer::RenderVolumeBeforeTSR_RenderThread(FRDGBuilder& GraphBuilder,
 	check(IsInRenderingThread());
 	const FUniFrameData& F = RenderFrame;
 	PreSlices = nullptr; PreBuilder = nullptr; PreView = nullptr;
-	// RenderBackdrop's conditions, and the volume on.
-	if (!VolumeBeforeTSR_RenderThread() || !UniShadersEnabled() || !F.bEnabled || F.Cells.Num() == 0 || !F.bVolume || !Output.IsValid() || !SceneDepth) { return false; }
+	// RenderBackdrop's conditions, and the volume on (D-305: and not hidden by the day sky).
+	if (F.bVolumeDaySkip) { bTemporalDayGap = bTemporalDayGap || bTemporalHave; }
+	if (!VolumeBeforeTSR_RenderThread() || !UniShadersEnabled() || !F.bEnabled || F.Cells.Num() == 0 || !F.bVolume || F.bVolumeDaySkip || !Output.IsValid() || !SceneDepth) { return false; }
 	TRACE_CPUPROFILER_EVENT_SCOPE(Uni_RenderVolumeBeforeTSR);
 	RDG_EVENT_SCOPE(GraphBuilder, "UnifiedUniverse (before TSR)");
 	FRDGTextureRef Slices = nullptr;
@@ -1963,7 +1970,8 @@ void FUniRenderer::RenderBackdrop_RenderThread(FRDGBuilder& GraphBuilder, const 
 	FIntPoint MarchSize(1, 1);
 	const bool bPre = PreSlices != nullptr && PreBuilder == &GraphBuilder && PreView == &View && PreFrameRT == GFrameCounterRenderThread;
 	if (bPre) { VolumeSlices = PreSlices; MarchSize = PreMarchSize; }
-	else if (F.bVolume) { RenderVolume_RenderThread(GraphBuilder, View, SceneColor, SceneDepth, DepthViewRect, PreExposure, VolumeSlices, MarchSize); }
+	else if (F.bVolume && !F.bVolumeDaySkip) { RenderVolume_RenderThread(GraphBuilder, View, SceneColor, SceneDepth, DepthViewRect, PreExposure, VolumeSlices, MarchSize); }
+	else if (F.bVolumeDaySkip) { bTemporalDayGap = bTemporalDayGap || bTemporalHave; }   // D-305: the day sky hides it
 	PreSlices = nullptr; PreBuilder = nullptr; PreView = nullptr;   // once (the graph's references die with it)
 	if (!VolumeSlices)
 	{

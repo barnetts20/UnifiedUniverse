@@ -10,6 +10,7 @@
 #include "PlanetGravityZone.h"
 #include "VoxelDensity.h"
 #include "VoxelLandSettings.h"
+#include "VoxelLandBake.h"   // D-310: VoxelLand::PrepareBake (VoxelPlanets stage P1m)
 #include "AtmosphereParams.h"
 #include "AtmosphereArchetype.h"
 #include "SeededAtmosphereActor.h"
@@ -53,6 +54,8 @@ static TAutoConsoleVariable<int32> CVarUniPlanetWeatherClock(TEXT("uu.Planet.Wea
 	TEXT("D-301: the clouds' clock (CloudAtmosphere's sim). 1: the planet's own: the sim's day (one turn of the planet its Coriolis assumes) is the planet's solar day (uu.Planet.DayHours) on the universe clock, so the weather runs with the day and uu.TimeScale (a day a minute: a day's weather a minute; at 1, real time: slow); 0: the atmosphere's own speed (its SimSpeed) times uu.TimeScale; -1: the atmosphere's own, untouched. The planets turn themselves (D-299), so their atmospheres' own spin of the cloud field (SpinRatio) is set to 0 while they do."));
 static TAutoConsoleVariable<float> CVarUniPlanetCloudPrefilter(TEXT("uu.Planet.CloudPrefilter"), 0.2f,
 	TEXT("D-302: the planets' atmospheres' Sampling.NoisePrefilter (CloudAtmosphere stage RS3: the structure noise's spread its mips average away, so far cloud is the mean of the cloud, not round blobs cut from the mean noise; 0 off). Set when an atmosphere is made; r.CloudAtmosphere.NoisePrefilterScale scales it live. -1: the atmosphere's own."));
+static TAutoConsoleVariable<int32> CVarUniPlanetCloudUnresolved(TEXT("uu.Planet.CloudUnresolved"), 1,
+	TEXT("D-307: the planets' atmospheres' Sampling.bUnresolvedCloud (CloudAtmosphere stage RS5): far cloud drawn by its light, the footprint's transmittance averaged, not by its mean density, which turned the far deck solid white with round holes. 1 on, 0 off; set when an atmosphere is made (r.CloudAtmosphere.UnresolvedCloud 0 / 1 overrides it live). -1: the atmosphere's own."));
 
 namespace
 {
@@ -91,8 +94,8 @@ namespace
 	 *  (hundreds of km here); a real one is the planet's air: a depth that follows the scale height
 	 *  kT / mg, Earth's at Earth's gravity and temperature. Locked, so every generation keeps it.
 	 *  Before the atmosphere's first generation this is all; after it, one generation again (its
-	 *  sim restarts once). */
-	void ApplyAtmosphereScale(ASeededAtmosphereActor& A, const FUniBodyDesc& Desc, double SolarDayS)
+	 *  sim restarts once), unless bGenerate is off (D-304: a generation follows anyway). */
+	void ApplyAtmosphereScale(ASeededAtmosphereActor& A, const FUniBodyDesc& Desc, double SolarDayS, bool bGenerate)
 	{
 		const float Footprint = CVarUniPlanetCloudStepFootprint.GetValueOnGameThread();
 		const int32 Taps = CVarUniPlanetCloudStepTaps.GetValueOnGameThread();
@@ -101,6 +104,9 @@ namespace
 		// D-302: far cloud as the mean of the cloud (CloudAtmosphere stage RS3).
 		const float Prefilter = CVarUniPlanetCloudPrefilter.GetValueOnGameThread();
 		if (Prefilter >= 0.0f) { A.Sampling.NoisePrefilter = Prefilter; }
+		// D-307: far cloud by its light (CloudAtmosphere stage RS5).
+		const int32 Unresolved = CVarUniPlanetCloudUnresolved.GetValueOnGameThread();
+		if (Unresolved >= 0) { A.Sampling.bUnresolvedCloud = Unresolved > 0; }
 		// D-301: the planet turns itself (D-299): the atmosphere does not turn its clouds about it
 		// as well (its field's frame is the planet's; locked, every generation keeps it).
 		if (SolarDayS > 0.0)
@@ -113,9 +119,9 @@ namespace
 		const double CloudKm = double(CVarUniPlanetCloudLayerKm.GetValueOnGameThread());
 		if (Desc.PlanetType != 0 || Desc.RadiusCm <= 0.0 || AtmoKm <= 0.0)
 		{
-			if (A.Report.Num() > 0) { A.Generate(); }   // the locks above, for a generated giant
-			UE_LOG(LogUnifiedUniverseGame, Log, TEXT("UnifiedUniverse: planet %08x's atmosphere: its own scale; cloud prefilter %.2f, field spin %s"),
-				uint32(Desc.PlanetSeed), A.Sampling.NoisePrefilter, SolarDayS > 0.0 ? TEXT("off (the planet turns)") : TEXT("its own"));
+			if (bGenerate && A.Report.Num() > 0) { A.Generate(); }   // the locks above, for a generated giant
+			UE_LOG(LogUnifiedUniverseGame, Log, TEXT("UnifiedUniverse: planet %08x's atmosphere: its own scale; cloud prefilter %.2f, far cloud by %s, field spin %s"),
+				uint32(Desc.PlanetSeed), A.Sampling.NoisePrefilter, A.Sampling.bUnresolvedCloud ? TEXT("its light") : TEXT("its mean density"), SolarDayS > 0.0 ? TEXT("off (the planet turns)") : TEXT("its own"));
 			return;
 		}
 		const double Gravity = FMath::Max(Desc.SurfaceGravity, 1.0) / UniCore::PlanetPropsConst::EarthG;
@@ -132,12 +138,28 @@ namespace
 			A.Terrestrial.Shape.CloudThickness = float(CloudShare);
 			A.Locks.AddUnique(TEXT("Shape.CloudThickness"));
 		}
-		const bool bGenerated = A.Report.Num() > 0;
+		const bool bGenerated = bGenerate && A.Report.Num() > 0;
 		if (bGenerated) { A.Generate(); }
-		UE_LOG(LogUnifiedUniverseGame, Log, TEXT("UnifiedUniverse: planet %08x's atmosphere at its scale: %.0f km deep (HeightScale %.4f), weather layer %.1f km (CloudThickness %.3f); step footprint %.2f, %d taps, prefilter %.2f, field spin %s%s"),
+		UE_LOG(LogUnifiedUniverseGame, Log, TEXT("UnifiedUniverse: planet %08x's atmosphere at its scale: %.0f km deep (HeightScale %.4f), weather layer %.1f km (CloudThickness %.3f); step footprint %.2f, %d taps, prefilter %.2f, far cloud by %s, field spin %s%s"),
 			uint32(Desc.PlanetSeed), HeightScale * Desc.RadiusCm * 1.0e-5, HeightScale, CloudShare > 0.0 ? CloudShare * HeightScale * Desc.RadiusCm * 1.0e-5 : 0.0, CloudShare,
-			A.Sampling.StepFootprint, A.Sampling.StepTaps, A.Sampling.NoisePrefilter, SolarDayS > 0.0 ? TEXT("off (the planet turns)") : TEXT("its own"),
-			bGenerated ? TEXT("; regenerated (its sim restarts)") : TEXT(""));
+			A.Sampling.StepFootprint, A.Sampling.StepTaps, A.Sampling.NoisePrefilter, A.Sampling.bUnresolvedCloud ? TEXT("its light") : TEXT("its mean density"), SolarDayS > 0.0 ? TEXT("off (the planet turns)") : TEXT("its own"),
+			bGenerated ? TEXT("; regenerated (its sim restarts)") : TEXT("; before its generation"));
+	}
+
+	/** D-306: the day a planet's clocks follow: its own (the desc's), while planets turn at all
+	 *  (SetClock's day; 0: none turns). */
+	double PlanetClockDay(const FUniBodyDesc& Desc, double SolarDayS)
+	{
+		return SolarDayS > 0.0 ? (Desc.DayS > 0.0 ? Desc.DayS : SolarDayS) : 0.0;
+	}
+
+	/** D-295/D-304: the scale once per atmosphere actor (a tag marks it). */
+	void ApplyAtmosphereScaleOnce(ASeededAtmosphereActor& A, const FUniBodyDesc& Desc, double SolarDayS, bool bGenerate)
+	{
+		static const FName Applied(TEXT("UniAtmosphereScale"));
+		if (A.Tags.Contains(Applied)) { return; }
+		ApplyAtmosphereScale(A, Desc, SolarDayS, bGenerate);
+		A.Tags.Add(Applied);
 	}
 
 	/** D-298: one actor and its ticking components into a tick group (unchanged ones untouched). */
@@ -185,7 +207,7 @@ void UUniVoxelPlanetFactory::Configure(APlanetActor& P, const FUniBodyDesc& Desc
 {
 	// The surface's seed (channel PLANET_SURFACE), its low 31 bits: the actor's seeds are int32
 	// and -1 means "the terrain's" for the ocean's and the atmosphere's.
-	const int32 Seed = int32(uint32(Desc.SurfaceSeed) & 0x7FFFFFFFu);
+	const int32 Seed = TerrainSeedOf(Desc);
 	const bool bGiant = Desc.PlanetType != 0;
 	if (!bGiant)
 	{
@@ -244,6 +266,9 @@ AActor* UUniVoxelPlanetFactory::Acquire(UWorld* World, const FUniBodyDesc& Desc,
 	APlanetActor* P = World->SpawnActorDeferred<APlanetActor>(C, Xf, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (!P) { return nullptr; }
 	Configure(*P, Desc);
+	// D-304: the atmosphere's scale when the planet configures it, before its first generation
+	// (UpdateBody's below stays for a planet without the hook: one generation more).
+	P->OnAtmosphereConfigured.AddUObject(this, &UUniVoxelPlanetFactory::OnAtmosphereConfigured, Desc);
 #if WITH_EDITOR
 	P->SetActorLabel(FString::Printf(TEXT("UniPlanet_%08x"), uint32(Desc.PlanetSeed)));
 #endif
@@ -272,15 +297,12 @@ void UUniVoxelPlanetFactory::UpdateBody(AActor* Body, const FUniBodyDesc& Desc, 
 			if (A) { SetActorTickGroup(*A, Group); }
 		}
 	}
-	// D-295: its atmosphere at its own scale, once the planet has made it.
+	// D-295: its atmosphere at its own scale, once the planet has made it (D-304: normally done
+	// already, from the planet's hook, before its first generation).
 	if (ASeededAtmosphereActor* Atmo = P->GetAtmosphereActor())
 	{
-		static const FName Applied(TEXT("UniAtmosphereScale"));
-		if (!Atmo->Tags.Contains(Applied))
-		{
-			ApplyAtmosphereScale(*Atmo, Desc, SolarDay);
-			Atmo->Tags.Add(Applied);
-		}
+		const double Day = PlanetClockDay(Desc, SolarDay);   // D-306: the planet's own
+		ApplyAtmosphereScaleOnce(*Atmo, Desc, Day, true);
 		// D-301: the weather on the planet's clock.
 		const int32 Mode = CVarUniPlanetWeatherClock.GetValueOnGameThread();
 		UWorld* World = P->GetWorld();
@@ -289,12 +311,12 @@ void UUniVoxelPlanetFactory::UpdateBody(AActor* Body, const FUniBodyDesc& Desc, 
 		{
 			double Scale = FMath::Max(ClockRate, 0.0);
 			const UFlowSimConfig* Config = Sim->GetConfig();
-			if (Mode == 1 && SolarDay > 0.0 && Config && Config->SimSpeed > 0.0f)
+			if (Mode == 1 && Day > 0.0 && Config && Config->SimSpeed > 0.0f)
 			{
 				// The sim's day: one turn of the planet its Coriolis assumes (4 pi / PlanetaryVorticity,
-				// FlowSimSubsystem's log), in sim time; a planet's day of it each SolarDay of universe time.
+				// FlowSimSubsystem's log), in sim time; a planet's day of it each Day of universe time.
 				const double SimDay = 4.0 * UE_DOUBLE_PI / double(Config->GetPlanetaryVorticity());
-				Scale *= SimDay / (double(Config->SimSpeed) * SolarDay);
+				Scale *= SimDay / (double(Config->SimSpeed) * Day);
 			}
 			if (!FMath::IsNearlyEqual(double(Sim->GetTimeScale()), Scale, Scale * 1.0e-6 + 1.0e-12)) { Sim->SetTimeScale(float(Scale)); }
 		}
@@ -306,6 +328,11 @@ void UUniVoxelPlanetFactory::UpdateBody(AActor* Body, const FUniBodyDesc& Desc, 
 		const FVector G(0.0, 0.0, -Desc.SurfaceGravity);
 		if (!Z->BaseVector.Equals(G, 1.0e-3)) { Z->BaseVector = G; }
 	}
+}
+
+void UUniVoxelPlanetFactory::OnAtmosphereConfigured(APlanetActor* Planet, ASeededAtmosphereActor* Atmosphere, bool bWillGenerate, FUniBodyDesc Desc)
+{
+	if (Atmosphere) { ApplyAtmosphereScaleOnce(*Atmosphere, Desc, PlanetClockDay(Desc, SolarDay), !bWillGenerate); }
 }
 
 bool UUniVoxelPlanetFactory::DensityReady(const APlanetActor& P)
@@ -346,6 +373,54 @@ void UUniVoxelPlanetFactory::Park(AActor* Body)
 void UUniVoxelPlanetFactory::Wake(AActor* Body, const FUniBodyDesc& Desc)
 {
 	if (APlanetActor* P = AsPlanet(Body)) { P->OnAcquired(Desc.RadiusCm); }
+}
+
+int32 UUniVoxelPlanetFactory::TerrainSeedOf(const FUniBodyDesc& Desc)
+{
+	return int32(uint32(Desc.SurfaceSeed) & 0x7FFFFFFFu);
+}
+
+void UUniVoxelPlanetFactory::SetBackground(AActor* Body, bool bBackground)
+{
+	// D-310: VoxelPlanets stage P1m: a background build keeps its bake to voxel.Planet.BuildGpuMs.
+	if (APlanetActor* P = AsPlanet(Body))
+	{
+		if (P->IsBuildingInBackground() != bBackground) { P->SetBuildInBackground(bBackground); }
+	}
+}
+
+bool UUniVoxelPlanetFactory::Prepare(const FUniBodyDesc& Desc)
+{
+	// D-310: the land bake ahead of the actor, from the settings the actor will have: its class's
+	// (as spawned) with Configure's seed, at its radius (the actor's scale: the bake's sea radius).
+	// Only the terrestrial generator bakes (Configure picks it by uu.Planet.Surface, whatever the
+	// class's). A planet whose actor ends up with other settings (a construction script's) bakes
+	// its own: its log says whether it took the prepared one.
+	if (Desc.PlanetType != 0 || Desc.RadiusCm <= 0.0 || CVarUniPlanetSurface.GetValueOnGameThread() == 0) { return false; }
+	UClass* C = ClassFor(Desc);
+	const APlanetActor* Defaults = C ? C->GetDefaultObject<APlanetActor>() : nullptr;
+	if (!Defaults) { return false; }
+	FVoxelTerrestrialSettings Settings = Defaults->TerrestrialSettings;
+	Settings.Seed = TerrainSeedOf(Desc);
+	const uint32 Key = VoxelLand::PrepareBake(Settings, Desc.RadiusCm);
+	if (!Prepared.Contains(Key))
+	{
+		if (Prepared.Num() > 256) { Prepared.Reset(); }
+		Prepared.Add(Key, uint32(Desc.PlanetSeed));
+		UE_LOG(LogUnifiedUniverseGame, Log, TEXT("UnifiedUniverse: planet %08x's land bake %08x prepared ahead of its actor"), uint32(Desc.PlanetSeed), Key);
+	}
+	return true;
+}
+
+void UUniVoxelPlanetFactory::TickPrepare()
+{
+	VoxelLand::TickPreparedBakes();
+}
+
+void UUniVoxelPlanetFactory::ReleasePrepared()
+{
+	VoxelLand::ReleasePreparedBakes();
+	Prepared.Reset();
 }
 
 void UUniVoxelPlanetFactory::SetClock(double UniverseSecondsPerSecond, double SolarDayS)

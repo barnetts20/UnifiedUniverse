@@ -384,7 +384,27 @@
     "what": "D-302: far cloud as the mean of the cloud, no round blobs (CloudAtmosphere RS3 Sampling.NoisePrefilter; uu.Planet.CloudPrefilter; r.CloudAtmosphere.NoisePrefilterScale / MipShift) (REVIEW_TONIGHT section 113)."
   },
   {
-    "id": "UE-113",
-    "what": "D-303: the cloud shadow under a turning light and from orbit: the footprint's level of detail and the light's pivot (CloudAtmosphere RS4; r.CloudAtmosphere.March.Ablate 8192 / 16384 for A/B) (REVIEW_TONIGHT section 114)."
+    "id": "UE-114",
+    "what": "D-304: planets built ahead of need (uu.Planet.LeadSeconds), the atmosphere's scale before its first generation (VoxelPlanets P1k's hook), VoxelPlanets P1k's spawn frame lines and climate snapshot on disk (REVIEW_TONIGHT section 115)."
+  },
+  {
+    "id": "UE-115",
+    "what": "D-305: the volume not marched under a planet's day sky (uu.Planet.DaySkipVolume), resumed at dusk from its kept history without a full march (REVIEW_TONIGHT section 116)."
+  },
+  {
+    "id": "UE-116",
+    "what": "D-306: each planet its own day from its seed (uu.Planet.SeededDays), tidally locked planets, the home planet's set day, the weather on each planet's day (REVIEW_TONIGHT section 117)."
+  },
+  {
+    "id": "UE-117",
+    "what": "D-307: far cloud by its light, the cloud noise's spread measured (CloudAtmosphere RS5, uu.Planet.CloudUnresolved) (REVIEW_TONIGHT section 118)."
+  },
+  {
+    "id": "UE-118",
+    "what": "D-308: coasts steady from afar, the land bake deciding the sea's coverage (VoxelPlanets P1l, voxel.Ocean.FarCover) (REVIEW_TONIGHT section 119)."
+  },
+  {
+    "id": "UE-119",
+    "what": "D-310: planets spawned in flight without a hitch: kept live through the lead's edge, built in the background to voxel.Planet.BuildGpuMs, bakes prepared ahead (VoxelPlanets P1m) (REVIEW_TONIGHT section 120)."
   }
 ]

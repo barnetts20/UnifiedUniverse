@@ -137,6 +137,8 @@ The home *planet* is the qualifying planet of the home system. Its identity is (
   - the worst frame during a planet's build (`uu.Perf` with the spawn timeline);
   - returning to a planet is instant.
 
+**Status (D-310, 2026-12-08):** in flight, layers 1-3's bake part built: live bodies kept through the lead's edge (`uu.Planet.KeepSeconds`, `SwitchMargin`), every body but the frame planet's built in the background to a GPU budget (VoxelPlanets P1m, `voxel.Planet.BuildGpuMs`), the nearest planets' land bakes prepared ahead of their bodies (`uu.Planet.Prepare*`) and taken on acquire. The rest of layer 3's kit (climate, shelf, compositor) waits on the frame lines' GPU column (UE-119).
+
 ## 4. From a universe planet to an `APlanetActor`
 
 Everything the planet actor needs comes from the universe planet's seed and its system, so the same planet is the same world every time and on every machine (one source).
@@ -243,6 +245,10 @@ Plus a phase at the epoch. Tidally locked planets close to their star are an opt
 
 **What it needs:** the frame rotation in the renderer and in placement (SHIPS.md S0). It is built as the second version, after the start works without it. Until then the home planet's day is fixed: the spawn point is on the day side (§7).
 
+**Status (D-299, 2026-11-19):** a first cut is built ahead of S0: every planet turns about +Z with a solar day of `uu.Planet.DayHours` (24 h) on the universe clock, the world's frame turning with the planet as a yaw (`FWorldTurn`, UniSpin.h) through every world-universe mapping and the renderer's view. Still to come here: seeded periods, phases and tilts (a tilt makes the frame's turn a full rotation), tidal locking.
+
+**Status (D-306, 2026-11-21):** seeded days built (UniSpin.h `PlanetDayOf`, channels `PLANET_DAY` and `PLANET_SPIN_PHASE`): rocky 10–100 h and giants 9–20 h log-uniform, a phase at the epoch, prograde orbits under 30 days (rocky) or 5 days (giants) tidally locked; the home planet keeps `uu.Planet.DayHours` at no phase; `uu.Planet.SeededDays 0` returns D-299. Each planet's weather runs on its own day. Still to come: tilts.
+
 ## 7. The start flow
 
 1. **Play.** Unified Universe enables the home scene with the camera at the home planet's spawn point. The home system activates at once (its star is within reach), and the home planet is the body whose frame the world is in.
@@ -332,3 +338,38 @@ The first run from orbit showed continental-scale streaks of cloud and a very th
 
 What the universe side can do without touching CloudAtmosphere: pick the sets and looks (done), and pass a per-planet `HeightScale` through the atmosphere's runtime API once the core supports thin shells (the planet's air from its gravity and temperature: a scale height `kT / (m g)`).
 
+
+## 13. The far planet: one surface past a few radii (design, 2026-11-21)
+
+*Owner, 2026-11-21 09:33: "we need to address the distance planet view holistically". Plan chosen: "Both, staged" — the in-place fixes first (D-307 far cloud by its light, D-308 coasts decided by the land bake), then this.*
+
+**Why.** Today a planet is its sprite past ~50 radii and its whole voxel planet inside it (D-297): terrain bricks, the ocean's rings and far sphere, the atmosphere and its sim, from 50 radii down to the ground. From afar that is two coarse tessellations of one sphere fighting at sea level (D-308 patches it), the full cost of a planet for a few hundred pixels, and a 10-second build that has to start 50 radii out to be hidden.
+
+**The idea.** Past a handoff distance the planet's *surface* is one analytic sphere, drawn per pixel, while its *air* stays CloudAtmosphere's:
+
+| Range | Surface | Air and cloud |
+| --- | --- | --- |
+| beyond the sprite's handoff | the sprite (as today) | the sprite |
+| far (past the handoff, ~3-4 radii, to the sprite) | **the far pass**: a ray-sphere hit per pixel at the sea radius, shaded from the bake | CloudAtmosphere's march, over the far pass's depth (RS5 for its far cloud) |
+| near (inside the handoff) | the voxel planet: terrain and ocean | CloudAtmosphere |
+
+**The far pass (proposed in VoxelPlanets, beside its ocean pass).** A full-screen draw over the planet's disc, before the atmosphere composites:
+- **The hit:** the view ray against the sea sphere (exact; no tessellation), its depth written, so the atmosphere and anything else depth-test against it. Relief shows as shading, not silhouette (a 10 km peak at 50,000 km is a fifth of a pixel).
+- **The land:** the terrain material's own land and climate nodes (`VoxelLandMaterial.ush`, `VoxelLandClimateMaterial.ush`), which already read the bake and the climate through textures by direction: the same colours, snow, desert and plants as the terrain shows at the handoff (and its debug views, `voxel.Debug.LandView`, today). The bake's gradient lights the relief.
+- **The sea:** where the bake is under sea level, the ocean's far look: its colour, the sun's glint from the wind's slope variance (the ocean's own shading functions where they take no clipmap), lakes from the water map.
+- **Its inputs** are the bake and the climate, which exist long before the voxel planet: from the system's activation the far pass can stand in, the voxel planet only built within a few radii of the camera (its lead time, D-304), so its spin-up happens behind the far pass rather than behind a sprite 50 radii out.
+
+**The handoff.** The far pass draws *under* the voxel planet (pushed back by the D-308 tolerance): where the terrain or the ocean has drawn, it is hidden; where they have not yet (bricks still meshing, the ocean's far edge), it fills. Past the handoff the voxel planet's terrain and ocean are parked (`SetDormant`) and the far pass is the surface; inside it they wake. Same colours by construction; what changes at the handoff is relief as geometry and the ocean's waves, both under a pixel there.
+
+**What it fixes and buys.**
+- No fighting from afar: one surface, an exact hit, nothing to fight.
+- From afar the cost of one full-screen pass over the disc instead of terrain, ocean rings and their passes.
+- Spawn: voxel planets built within a few radii, not 50; a planet you fly past at a distance never builds.
+- The planet visible as a world from the sprite's handoff inward (with CloudAtmosphere over it), not a sphere of bricks.
+
+**Open questions for the owner:**
+1. **Where it lives:** VoxelPlanets (recommended: its bake, land and climate nodes and ocean shading are there; a `APlanetActor` far mode the host switches) or Unified Universe's renderer (reading VoxelPlanets' textures).
+2. **The handoff distance:** the planet's frame edge (3.6 radii, with the frame's hysteresis: recommended), or a footprint rule (the terrain at N km a pixel).
+3. **The air far off:** CloudAtmosphere out to the sprite (recommended first; RS5 makes its far cloud right) or, beyond ~10 radii, a cheap far air (the transmittance table's rim and the weather map's cover as a 2D layer) to drop the march and the sim there.
+
+**Checks (offline first):** the far pass's hit and shading functions in a CPU harness against the bake (the land colours equal the land node's at the same directions; the hit's depth exact to the float's limit at 50 radii); in the engine, the handoff at 3.6 radii in both directions with no pop in colour or coverage, and the cost from orbit against the voxel planet's.

@@ -602,6 +602,9 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.AtmoThicknessKm", UniCVar = "uu.Planet.AtmoThicknessKm", ToolTip = "D-295: a rocky planet's atmosphere's depth at Earth's gravity and temperature, km (Earth's sky is about 60 km of it: CloudAtmosphere's scale heights are fractions of it); scaled by the planet's temperature over its gravity (a scale height's kT / mg), set as the atmosphere's HeightScale (its depth over the radius, at least 0.005) and locked against the seed. 0: the seed's own (CloudAtmosphere's 0.03-0.07 of the radius)."))
 	float U_Planet_AtmoThicknessKm = 0.0f;
 
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.Background", UniCVar = "uu.Planet.Background", ToolTip = "D-310: planets built while play goes on (every live one but the frame planet's: built ahead of the camera, in flight) build in the background: their bakes kept to VoxelPlanets' GPU budget (voxel.Planet.BuildGpuMs) so a build costs no frame hitch; the frame planet's (the player waits on it: the home start, or an arrival before it was ready) as fast as it goes. 0: every build in the foreground (D-304)."))
+	int32 U_Planet_Background = 0;
+
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.Class", UniCVar = "uu.Planet.Class", ToolTip = "D-293: the class of rocky planets' detailed actors (a path such as /Game/Planets/BP_Planet.BP_Planet_C; an APlanetActor subclass). Empty: APlanetActor itself (no materials or sets of its own: set this to the project's planet Blueprint). Applies to planets acquired after the change."))
 	FString U_Planet_Class;
 
@@ -617,8 +620,14 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.CloudStepTaps", UniCVar = "uu.Planet.CloudStepTaps", ToolTip = "D-295: the planets' atmospheres' Sampling.StepTaps (CloudAtmosphere stage RS1: noise reads along each cloud step, averaged; 1 one read). 0: the atmosphere's own."))
 	int32 U_Planet_CloudStepTaps = 0;
 
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.CloudUnresolved", UniCVar = "uu.Planet.CloudUnresolved", ToolTip = "D-307: the planets' atmospheres' Sampling.bUnresolvedCloud (CloudAtmosphere stage RS5): far cloud drawn by its light, the footprint's transmittance averaged, not by its mean density, which turned the far deck solid white with round holes. 1 on, 0 off; set when an atmosphere is made (r.CloudAtmosphere.UnresolvedCloud 0 / 1 overrides it live). -1: the atmosphere's own."))
+	int32 U_Planet_CloudUnresolved = 0;
+
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.DayHours", UniCVar = "uu.Planet.DayHours", ToolTip = "D-299: the planets' solar day, hours of universe time (uu.TimeScale 1: real hours; it scales with the clock as the orbits do): every planet turns about the universe's +Z once in 1 / (1 / day + 1 / year), so its sun comes back once a day and the year shows in the day's drift. The world turns with the planet whose frame it is in (the ground stays put, the sky goes round). 0: no spin (planets keep their turn at the epoch)."))
 	float U_Planet_DayHours = 0.0f;
+
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.DaySkipVolume", UniCVar = "uu.Planet.DaySkipVolume", ToolTip = "D-305: below this share of the backdrop's light under a planet's day sky (uu.Planet.DaySkyHide), the volume (the galaxy's glow, nebulae, the web) is not marched at all: its GPU time saved in daylight. It returns at dusk from its kept history, without a full march. 0: always marched (D-296's scale only)."))
+	float U_Planet_DaySkipVolume = 0.0f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.DaySkyHeightKm", UniCVar = "uu.Planet.DaySkyHeightKm", ToolTip = "D-296: the height above the planet's surface by which its day sky no longer hides the backdrop (from a fifth of it up)."))
 	float U_Planet_DaySkyHeightKm = 0.0f;
@@ -644,8 +653,17 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.GasGiantClass", UniCVar = "uu.Planet.GasGiantClass", ToolTip = "D-293: the class of gas giants' detailed actors (an APlanetActor subclass set up as a gas giant). Empty: none (gas giants keep their placeholder spheres). Ice giants always keep theirs (D-290)."))
 	FString U_Planet_GasGiantClass;
 
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.KeepSeconds", UniCVar = "uu.Planet.KeepSeconds", ToolTip = "D-310: a planet's live detailed body stays live this many seconds after it last qualified (by uu.Planet.MaxLive's ranking and the lead), so a planet at the lead's edge isn't parked and woken every few frames (each wake of a building planet restarted its climate capture). 0: parked the frame it stops qualifying (D-304)."))
+	float U_Planet_KeepSeconds = 0.0f;
+
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.LandView", UniCVar = "uu.Planet.LandView", ToolTip = "D-294: the terrain's debug colours while planets have no materials of their own: voxel.Debug.LandView set to this when a planet is made (D-296: 19, the rivers' channels and valleys over the elevation's colours; 14 the landforms; 13 needs a bake with drainage, which a disk-cached bake lacks). -1: leave voxel.Debug.LandView alone. A value typed or set in an ini wins."))
 	int32 U_Planet_LandView = 0;
+
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.LeadRadii", UniCVar = "uu.Planet.LeadRadii", ToolTip = "D-304: the farthest (in its radii from its surface) a planet not yet promoted is built ahead of need."))
+	float U_Planet_LeadRadii = 0.0f;
+
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.LeadSeconds", UniCVar = "uu.Planet.LeadSeconds", ToolTip = "D-304: a planet's detailed body is built ahead of need: planets rank for uu.Planet.MaxLive by where they will be this many seconds ahead at the camera's motion (the one the camera closes on before the one it leaves), and a planet not yet promoted is built once the camera would reach it within this time (its build, ~10 s, behind its sprite). 0: by distance now, promoted planets only (D-297)."))
+	float U_Planet_LeadSeconds = 0.0f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.MaxG", UniCVar = "uu.Planet.MaxG", ToolTip = "D-293: play's upper limit on a planet's surface gravity, in g."))
 	float U_Planet_MaxG = 0.0f;
@@ -662,8 +680,26 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.Pool", UniCVar = "uu.Planet.Pool", ToolTip = "D-292: planets' detailed actors kept parked (dormant) after their frame is left, for an instant return; beyond this many the oldest is released. Each holds GBs of GPU memory."))
 	int32 U_Planet_Pool = 0;
 
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.Prepare", UniCVar = "uu.Planet.Prepare", ToolTip = "D-310 (SHIPS_PLANETS.md 3.1 layer 3): planets' land bakes prepared in the background before their detailed bodies are made: the nearest planets of the active systems (or those the camera reaches within uu.Planet.PrepareLeadSeconds), up to uu.Planet.PrepareMax; a planet's body made later takes its bake as it stands (and every finished bake stays in the disk cache). 0: off (each body bakes its own when made)."))
+	int32 U_Planet_Prepare = 0;
+
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.PrepareLeadSeconds", UniCVar = "uu.Planet.PrepareLeadSeconds", ToolTip = "D-310: a planet's bake is prepared when the camera would reach it within this many seconds at its motion (as uu.Planet.LeadSeconds, further ahead: a background bake takes ~10-60 s)."))
+	float U_Planet_PrepareLeadSeconds = 0.0f;
+
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.PrepareMax", UniCVar = "uu.Planet.PrepareMax", ToolTip = "D-310: planets prepared at once, nearest (by the lead) first; one bake runs at a time, the rest wait their turn."))
+	int32 U_Planet_PrepareMax = 0;
+
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.PrepareRadii", UniCVar = "uu.Planet.PrepareRadii", ToolTip = "D-310: and, moving or not, a planet within this many of its radii of its surface has its bake prepared."))
+	float U_Planet_PrepareRadii = 0.0f;
+
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.SeededDays", UniCVar = "uu.Planet.SeededDays", ToolTip = "D-306: 1: each planet its own day, from its seed (rocky 10-100 h, giants 9-20 h; close in, tidally locked: one turn an orbit), and its own turn at the epoch; the home planet keeps uu.Planet.DayHours. 0: every planet uu.Planet.DayHours, no turn at the epoch (D-299). The day scales with uu.TimeScale either way."))
+	int32 U_Planet_SeededDays = 0;
+
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.Surface", UniCVar = "uu.Planet.Surface", ToolTip = "D-293: rocky planets' surface generator: 1 the terrestrial generator (plates, landforms, the bake; D-290), 0 the noise surface (no bake: faster, plainer)."))
 	int32 U_Planet_Surface = 0;
+
+	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.SwitchMargin", UniCVar = "uu.Planet.SwitchMargin", ToolTip = "D-310: a live detailed body keeps its place in uu.Planet.MaxLive's ranking against a rival less than this share nearer (its gaps ranked as if this much smaller). 0: none (D-304)."))
+	float U_Planet_SwitchMargin = 0.0f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Planets", meta = (DisplayName = "Planet.TickLate", UniCVar = "uu.Planet.TickLate", ToolTip = "D-298: a planet's actors (the planet, its terrain, ocean, gravity zone and atmosphere, and their components) tick in TG_PostUpdateWork, after the universe has placed the planet this frame (the universe ticks after the actor tick groups up to TG_PostPhysics). Else an atmosphere or ocean that reads the planet's place in its tick draws it a frame behind the terrain: in Cruise, where the planet moves past the pinned pawn, the atmosphere's shell is off the terrain by a frame's travel and half the planet shows the terrain through it. 0: TG_PrePhysics (UE's default), for comparison."))
 	int32 U_Planet_TickLate = 0;

@@ -2972,6 +2972,98 @@ Found (CloudAtmosphere's cloud shadow map, read and baked in its shaders):
   - A/B: `r.CloudAtmosphere.March.Ablate 8192` (no level of detail), `16384` (no pivot).
 - Left: the cloud's own motion between bakes and the bake's history (reprojected without the pivot, at a small weight); a coherent bake of all levels together if seams between levels remain.
 - **Amendment (owner's first test, 2026-11-20 08:49: a ground shadow that "flickers in then immediately disappears on a frequent interval while flying around or the speed scale is high"): a bake a frame late, from D-298.** CloudAtmosphere's subsystem sends the frame's shadow bakes in its Tick (a tickable, after the actor tick groups to TG_PostPhysics). Since D-298 the planet's atmosphere ticks in TG_PostUpdateWork, after it: its request waited for the next frame, while the atmosphere had already recorded the new bake's camera and light and packed the march with them, so each finished level (every few frames) was read for one frame at its new camera and light over its old texels. RS4 adds a drain after every actor's tick (`UFlowSimSubsystem::OnPostActorTick`, on `FWorldDelegates::OnWorldPostActorTick`, before the frame renders and after the sim's step), so a request goes out in its own frame from any tick group. D-298's order stays (the atmosphere still reads the planet where it is this frame).
-Not verified: UE-113.
+Verified in the engine (owner, 2026-11-20: "Ok that worked"): UE-113.
 Reroll impact: none (render only).
-Status: built; engine test UE-113.
+Status: done.
+
+D-304 — Planets built ahead of need; one atmosphere generation; the spawn measured where it costs
+Owner, 2026-11-20 21:53: "Spawn speed of planets needs to be improved alongside their impact on performance during their spawn spin up. And then whatever we had left in our plan." Owner approved changes to VoxelPlanets for it (AskUserQuestion, "Yes, change it"), delivered uncommitted as with CloudAtmosphere.
+Found (the owner's logs of 2026-11-20): a planet's build takes ~10 s to its first terrain (home, disk-cached bake: bake 1.6 s, climate 4.1, initialized 7.7, first terrain 10.4, settled 13.5), the game at ~15 fps meanwhile, with frames of ~0.8 s (the acquire, with PIE's start), ~1.2 s (Initialize's: the land surface cache, the ocean's cascades, clipmap and rings, the terrain's bricks) and ~0.7 s (the ocean's lakes). The planet's own longest tick is 150-240 ms: the rest of each long frame is outside what VoxelPlanets' spawn timeline measured. A second planet (built on approach, 489,000 km out) showed the same frame after Initialize (0.73 s, 0.66 s of it in the ocean's first tick). And this plugin added a cost: D-295 set the atmosphere's scale a frame after it had generated, so each spawn generated it twice and restarted its sim once more.
+- **VoxelPlanets stage P1k:**
+  - the build's long frames logged: every frame of a build over `voxel.Planet.SpawnHitchMs` (50) as one line with the planet's, its ocean's and its terrain's parts and the longest steps inside them (the ocean's tick step by step), so the next run names what the 0.7-1.2 s frames are;
+  - the climate snapshot on disk (`voxel.Land.ClimateCache` 1): a planet built before (the home planet on every Play) passes its climate gate ~2 s sooner;
+  - `APlanetActor::OnAtmosphereConfigured`: a host sets the atmosphere's own properties before its first generation.
+- **Here:**
+  - the factory sets the atmosphere's scale from the planet's hook (before its first generation); UpdateBody's path stays as the fallback (a tag keeps it to once);
+  - `uu.Planet.LeadSeconds` (20): planets rank for `uu.Planet.MaxLive` by their gap that many seconds ahead at the camera's motion (the gap less what the camera closes meanwhile), so the planet the camera heads for is built before the one it leaves; and a planet not yet promoted is built once the camera would reach it within the lead (within `uu.Planet.LeadRadii`, 2000 radii). Its sprite stands in until it is promoted, as before (D-297). At rest, or 0: by the gap now, promoted planets only, as before.
+- Next (after the owner's frame lines): the steps they name (likely the ocean's first-tick setup and Initialize's), time-sliced or moved to workers; then the shelf and cave bakes on disk (the caves are the owner's work in progress: coordinated with them).
+Not verified: UE-114.
+Reroll impact: none. (The climate cache returns the same snapshot for a planet built before: its biomes, dunes and shelf the same each visit, where a GPU sim's snapshot could differ slightly between runs.)
+Status: built; engine test UE-114.
+
+D-305 — The volume not marched in daylight
+Owner, 2026-11-21 05:38: "Can you spin up a chunk of work/progress that I can check in the morning alongside the spawn tim changes" (overnight, offline; chosen from the plan's next items).
+Found: under a planet's day sky D-296 scales the backdrop's light down (to 0 at noon near the ground with `uu.Planet.DaySkyHide` 1), but after a full march: the volume (the galaxy's glow, nebulae, the web) cost its whole GPU time to draw nothing.
+- **Built:** below `uu.Planet.DaySkipVolume` (0.01) of the backdrop's light, the subsystem marks the frame (`FUniFrameData::bVolumeDaySkip`) and the renderer runs neither the volume pass before the upscaler nor the one in the backdrop; the sprites take the white slices they get with the volume off. The temporal history is kept: frames skipped since it was written (`bTemporalDayGap`) do not break it, so the first frame at dusk is a sliced frame from the kept history, not D-215's full march (a 16x spike). What the history holds is the far glow, which a camera on a planet does not move against; the view's turn is reprojected through the history's own basis and the clamp to the fresh samples corrects the rest, all at ~1% of the light while the day sky fades. A log line at each change ("daylight: the volume is not marched" / "dusk: the volume is marched again").
+- Galaxy maps and placement are untouched (they bake independently of the march; fades are render only).
+- `uu.Planet.DaySkipVolume 0`: always marched, as before.
+Not verified: UE-115.
+Reroll impact: none (render only).
+Status: built; engine test UE-115.
+
+D-306 — Each planet its own day
+Owner's plan (SHIPS_PLANETS.md §6: rocky 10-100 h log-uniform, giants 9-20 h, a phase at the epoch, tidal locking for very close planets); built overnight with D-305 (owner, 2026-11-21 05:38).
+- **UniSpin.h `PlanetDayOf`:** a planet's solar day and its turn at the epoch from its seed, on new channels `PLANET_DAY` and `PLANET_SPIN_PHASE` (keyed by name; nothing existing rerolls): rocky planets 10-100 h, giants 9-20 h, log-uniform. A planet on a prograde orbit shorter than 30 days (rocky) or 5 days (a giant) is tidally locked: it turns once an orbit (the same face to its star, its sun still in its sky; with an eccentric orbit the sun librates). The turn about +Z follows from the day as in D-299 (1 / (1/day + 1/year)).
+- **The home planet keeps the set day** (`uu.Planet.DayHours`, 24 h), at no turn at the epoch, so the home start and its spawn are as they were (the planet the home start chose; in other scenes every planet has its own day).
+- `uu.Planet.SeededDays` (1); 0: every planet `uu.Planet.DayHours` at no phase (D-299 exactly).
+- The weather's clock (D-301) follows each planet's own day: `FUniBodyDesc::DayS`, the solar day, or a locked planet's turn (the one its Coriolis sees). The log names each planet's day on entering its frame and at the home start.
+- Over 400 systems' planets (T1.frame.days): about a fifth are locked, mostly rocky planets close to dim stars (M dwarfs' temperate planets sit at orbits of days to weeks, where real planets lock too). If too many landing worlds end up in endless day or night, the reach is two constants in UniSpin.h (`RockyLockOrbitDays`, `GiantLockOrbitDays`).
+- Tilts stay for later: a tilt makes the world's turn a full rotation, not a yaw (D-299).
+Check: T1.frame.days. Not verified: UE-116.
+Reroll impact: none to placement or generation; every planet but the home one turns at a new rate and phase (the look of the sky from it and its weather's speed).
+Status: built; engine test UE-116.
+
+D-307 — Far cloud by its light; the cloud noise's spread measured (CloudAtmosphere stage RS5)
+Owner, 2026-11-21 09:33: "what about the cloud layer at a distance? The bug where it loses the correct cloud shapes and goes white with circular cutouts? Distant planet mesh view can also get some z fighting, so we need to address the distance planet view holistically." Chose (AskUserQuestion): "Both, staged (Recommended)": the cloud fix and one sea surface at distance first (CloudAtmosphere, VoxelPlanets: delivered uncommitted for the owner), then a far-planet LOD. The z-fighting: "Coasts and lowlands flicker" (D-308).
+Found: RS3's prefilter (D-302) was on in the owner's last run (`prefilter 0.20` in its log) and the far deck was still white with round holes. Two causes, measured offline (Tools/UniVerify/experiments/farcloud_d307):
+- **The march exponentiates the mean density.** A pixel whose footprint holds several clouds and the gaps between them sees their transmittance averaged; the march takes the transmittance of their mean density, opaque wherever the footprint holds any thick cloud. A 64-texel footprint over a broken deck: truth 55% cloud seen, the march 73%, solid white with round holes where the coverage field is zero (`farcloud.png`, sent to the owner). RS3 fixed the mean density, still the wrong quantity to exponentiate.
+- **RS3's spread law was too small in the middle distances**: it spreads the variance evenly from texel to tile; cloud noise holds most of it at its base octave.
+- **Built (CloudAtmosphere RS5, its STAGE_RS1_NOTES.md):**
+  - the structure noise's spread measured per mip from the volume once, on the GPU (`AtmosphereNoiseSpread`), weighed by the genus blend; RS3's law until it lands;
+  - `Sampling.bUnresolvedCloud`: the field returns the density whose steps multiply to the footprint's mean transmittance (`TR_UnresolvedDensity`: the column's transmittance over five Gauss-Hermite nodes in the noise, a slanted chord as independent cells, each step the share of the column's -ln T its mean density carries); the march and the shadow bake hand it the cloud's extinction and their ray's slant. Near cloud (no spread) is the field as before.
+- **Here:** `uu.Planet.CloudUnresolved` (1) sets it on the planets' atmospheres when they are made; the log's atmosphere line says "far cloud by its light".
+- Offline (a supersampled slab, 0-80 degrees, 2-96 texel footprints): cloud seen within 0.01-0.04 of truth; the mean density 0.3-0.5 over. Per pixel the error halves (one spread per mip for the whole volume: a second-moment mip chain would close the rest).
+Not verified: UE-117 (the shaders compile only in the engine; no offline harness for CloudAtmosphere's shaders here).
+Reroll impact: none (render only).
+Status: built; engine test UE-117.
+
+D-308 — One sea surface from afar: the land bake decides coasts (VoxelPlanets stage P1l)
+Owner, 2026-11-21 09:33 (with D-307): "Distant planet mesh view can also get some z fighting"; asked what it looks like: "Coasts and lowlands flicker". Owner's approach: "Both, staged (Recommended)" (D-307).
+Found (VoxelPlanets' ocean pass): the sea draws its rings and far sphere against the scene's depth after the terrain; W9a's coverage from one truth (the clipmap's static layer) has been off by default since WM3 (`voxel.Ocean.Cover` 0: its texels showed as squares), and even on it covers only 60 degrees from the camera's nadir with a 50 m tolerance. So from a few radii out the sea is decided by two independent coarse tessellations of one sphere at sea level (a brick's chord stands kilometres off the ground; depths and vertex positions hold metres at best at 10^9-10^10 cm): coasts and lowlands trade places as either wins.
+- **Built (VoxelPlanets P1l, its STAGE_P1l_NOTES.md; delivered uncommitted):** where a pixel's footprint spans half a land bake cell or more (`voxel.Ocean.FarCoverCells`), the coverage truth is the bake's ground along the pixel's direction (planet-wide, smooth: no texels), with a tolerance of 2% of the distance (`voxel.Ocean.FarCoverTolerance`, uncapped); W9a's passes push terrain the bake says is sea back past the water and give back what is behind where it says land. `voxel.Ocean.FarCover` (1); 0 as before.
+- Nothing here in Unified Universe's code: the planets' oceans take it by default.
+- This is the in-place step. The far-planet level of detail (the owner's "holistically", stage 2 of the plan) replaces the voxel planet past a few radii with one analytic sphere drawn from the bake, the sea and the cloud cover, and so retires both fixes' far ends there.
+Not verified: UE-118.
+Reroll impact: none (render only).
+Status: built; engine test UE-118.
+
+D-309 — The far planet: one surface past the frame's edge (design)
+Owner, 2026-11-21 09:33 ("holistically"), stage 2 of the plan chosen with D-307. Design: SHIPS_PLANETS.md §13. Owner's choices (AskUserQuestion): "VoxelPlanets (Recommended)", "Frame edge, 3.6 radii (Recommended)", "CloudAtmosphere to sprite (Recommended)".
+- **The far pass, in VoxelPlanets beside its ocean pass:** past the planet's frame edge (3.6 radii, with the frame's hysteresis) the planet's surface is a ray-sphere hit per pixel at the sea radius, its depth written, shaded by the terrain material's own land and climate nodes from the bake (the same colours at the handoff) and, under sea level, the ocean's far look. `APlanetActor` gets a far mode Unified Universe switches; the voxel planet's terrain and ocean park beyond the edge and wake inside it, the far pass drawing under them as a hole filler.
+- **The air:** CloudAtmosphere out to the sprite's handoff (its far cloud by its light, D-307), over the far pass's depth.
+- **Spawn:** the far pass needs only the bake and the climate, so the voxel planet is built within a few radii (its lead time, D-304) instead of 50.
+Reroll impact: none (render only).
+Status: designed; build next (VoxelPlanets stage, delivered uncommitted).
+
+D-310 — Planets spawned in flight without a hitch: kept live, built to a GPU budget, baked ahead
+Owner, 2026-12-08 17:53: "We should work on improving planet spawn lag and time. Currently, when you are inflight and spawn a planet there is noticable hitching, we would like for it to be seemless."
+Found (the owner's log of 2026-12-02, an in-flight spawn of planet 8d61de3b, 3,216 km, acquired 6.408e6 km out):
+- **Park/wake thrash.** Acquired at 6.408e6 km where D-304's lead reach is 2000 radii = 6.432e6 km: on the edge, with no hysteresis. The body was parked and woken 20 times in 9 s; each wake of a building planet restarted its climate capture (a parked capture is reset by design: `SetDormant`), and its bake only advanced while awake (the planet's tick drives it).
+- **The GPU bake's frames.** Every frame logged while awake and baking was 150-220 ms with none of it the planet's game thread: the erosion solve (up to 16 steps a frame at `voxel.Land.SolveStepCells`), the plate pass (6 x 1024^2 cells in two frames at `voxel.Land.BakeCellsPerFrame`) and the routing recorded in one frame (`voxel.Land.SolveRouteAhead`), all sized for a build the player waits on.
+- **The acquire.** A ~1.5 s frame right after acquire, unlogged (the planet was parked the next frame, before its frame line); the same frame logged 50 pipeline-state creation hitches (33 compute, 0 precached), and the noise sets' directory scan ran then (once a session).
+- **The reveal.** A 784 ms frame right after Initialize, 775 ms of it outside the planet's game thread: the terrain's first fill meshes at the pages' unthrottled burst (`voxel.Render.BrickMeshBatches` x 4, no GPU feedback on a first fill), and the frame's first draws of the terrain's materials (pipeline states not precached). Unattributed between the GPU and the render thread: the frame lines now say.
+- **Built here:**
+  - `uu.Planet.KeepSeconds` (5): a live body stays wanted that long after it last qualified; `uu.Planet.SwitchMargin` (0.2): a live body ranks ahead of a rival less than 20% nearer. The thrash gone (the building planet stays live through the lead's edge).
+  - `uu.Planet.Background` (1): every live body but the frame planet's builds in the background (`UUniBodyFactory::SetBackground` -> `APlanetActor::SetBuildInBackground`); the frame planet's in the foreground, as fast as it goes (the home start, or an arrival before it was ready).
+  - `uu.Planet.Prepare` (1), `uu.Planet.PrepareLeadSeconds` (180), `uu.Planet.PrepareRadii` (50,000), `uu.Planet.PrepareMax` (2) (SHIPS_PLANETS.md §3.1 layer 3, the bake part): the active systems' planets the camera reaches within the lead, or near, have their land bakes prepared before their bodies are made (`UUniBodyFactory::Prepare`/`TickPrepare`/`ReleasePrepared`; the voxel factory from the planet class's defaults with Configure's seed, at the planet's radius). A body made later takes its bake as it stands, finished or not; every finished bake is also in the disk cache.
+  - The tuning page regenerated (284 variables).
+- **VoxelPlanets stage P1m (its STAGE_P1m_NOTES.md; delivered uncommitted, under D-304's approval for spawn work):**
+  - `VoxelBuildBudget` and `voxel.Planet.BuildGpuMs` (4): a background build's GPU commands bracketed by timestamps (as the ocean's W8f), read back without waiting; the solve's steps and loop iterations a frame scaled to the budget (learned from the frames that ran at a known scale, kept between builds), and an indivisible step's overspend paid back by frames without a dispatch.
+  - `FVoxelLandBaker::SetBudgeted`: a background bake's plate chunks at its share of the budget, its solve scaled (`VoxelLandSolve::FJob::WorkScale`), its routing by loops (the same fixed point: S1), its frames gated; the bake's log line gives the budget's figures.
+  - `VoxelLand::PrepareBake`/`TickPreparedBakes`/`TakePreparedBaker`/`ReleasePreparedBakes` (`voxel.Land.PreparedBakes` 2, `voxel.Land.PrepareKeepSeconds` 10): bakers run ahead of their planets, one at a time; `APlanetActor::TickLandBake` takes one whose key matches ("its bake ... was prepared ahead").
+  - The spawn frame lines give the GPU's last frame (ms), so the next log says whether a long frame was the GPU's work or the render thread's.
+- **VoxelPlugin (one call):** `FVoxelBrickTerrain::SetBackgroundFill`: a background planet's terrain meshes its first fill at the GPU feedback's rate, not the first fill's burst (the planet forwards its background setting each tick).
+- **Not done, next by the new frame lines:** pipeline-state precaching for the planet's compute and material shaders (the acquire's 50 creations; `r.PSOPrecache.*` to try first, A/B in REVIEW §120); the noise sets' directory scan moved off the game thread or to start-up; the climate capture's restart on wake (now rare: kept live) carried across a short park; one solve step split into tiles if a step alone exceeds the budget (a step is the floor: one every few frames at worst).
+Not verified: UE-119.
+Reroll impact: none (when and how fast planets are built; the bakes are the same: the routing by loops reaches S1's fixed point, the solve's steps are the same steps over more frames).
+Status: built; engine test UE-119.

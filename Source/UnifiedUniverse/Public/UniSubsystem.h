@@ -427,6 +427,7 @@ private:
 		bool bParked = false;
 		bool bReady = false;
 		double ParkedAt = 0.0;
+		double WantedAt = 0.0;   // D-310: when it last qualified to be live (uu.Planet.KeepSeconds)
 	};
 	TMap<uint32, FDetailedBody> DetailedBodies;
 	UPROPERTY(Transient)
@@ -442,6 +443,9 @@ private:
 	/** D-296: the backdrop's (the volume's and the sprites') share under the frame planet's day
 	 *  sky: 1 in space or at night, down to 1 - uu.Planet.DaySkyHide at noon near the ground. */
 	float BackdropDayScale = 1.0f;
+	/** D-305: the day sky hides the volume (BackdropDayScale under uu.Planet.DaySkipVolume): not marched. */
+	bool bVolumeDaySkip = false;
+	bool bVolumeDaySkipWas = false;   // D-305: logged on change
 	/** D-297: whether a live, ready detailed body with air lights the scene (the light rig stands down). */
 	bool bDetailedLit = false;
 	/** D-297: per promoted planet, whether a body factory makes it (no placeholder sphere then). */
@@ -476,6 +480,10 @@ private:
 	FRotator WorldRotationOf(const FVector& UniversalDir) const { return ToWorldAxes(UniCore::FVec3d{ UniversalDir.X, UniversalDir.Y, UniversalDir.Z }).Rotation(); }
 	/** D-299: a planet's turn about +Z now (uu.Planet.DayHours; 0 hours: none). */
 	double PlanetSpinNow(const UniCore::FActiveSystem& A, int32 Ordinal) const;
+	/** D-306: a planet's day (its own from its seed, or the set one: uu.Planet.SeededDays, DayHours). */
+	UniCore::FPlanetDay PlanetDayOf(const UniCore::FPlanet& P) const;
+	bool bHomeDayPlanet = false;        // D-306: the home start's planet keeps the set day
+	uint32 HomeDayPlanetSeed = 0;
 	void UpdateDetailedBodies(const FVector& ViewLoc);
 	void ReleaseDetailedBodies();
 	UUniBodyFactory* FactoryFor(const FUniBodyDesc& Desc) const;

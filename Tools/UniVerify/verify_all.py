@@ -3,6 +3,15 @@
 
 Run from anywhere:  python3 Plugins/UnifiedUniverse/Tools/UniVerify/verify_all.py [--quick]
 
+Split run (D-300: the tests take about two hours here; a background job may run for two):
+    verify_all.py --part 0/2     builds with g++ and runs the first half of the tests (by the last
+    verify_all.py --part 1/2     run's times), writing Verification/work/parts/; then the second;
+    verify_all.py --parts 2      everything else, the tests' results taken from the parts. It
+                                 fails (T1.harness.parts) unless every part ran on this very binary
+                                 (its md5), with the same weights, and together they ran every
+                                 registered test exactly once. Its report is the gate's, as a
+                                 single run's.
+
 Steps
   1. Build univerify with g++ and with clang++ (-Wall -Wextra -Werror). Both must build;
      the clang binary also runs the Tier 1 test group so compiler-specific behaviour shows.
@@ -17,6 +26,7 @@ The report is generated only. Never edit it by hand.
 """
 
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -36,6 +46,115 @@ UNVERIFIED = os.path.join(HERE, "unverified.json")
 REVIEW = os.path.join(PLUGIN, "Docs", "REVIEW_TONIGHT.md")
 
 QUICK = "--quick" in sys.argv
+PARTS_DIR = os.path.join(WORK, "parts")
+TIMES = os.path.join(WORK, "test_times.txt")   # the last full run's seconds per test (the parts' weights)
+SPLIT = {"parts": 0, "seconds": 0.0}           # D-300: the split run's parts, for the report
+
+
+def arg_value(name):
+    """The value after a command-line flag, or None."""
+    if name in sys.argv:
+        i = sys.argv.index(name)
+        if i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    return None
+
+
+def md5_of(path):
+    import hashlib
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def part_files(k, n):
+    stem = os.path.join(PARTS_DIR, f"part{k}of{n}")
+    return stem + ".jsonl", stem + ".times", stem + ".meta.json", stem + ".log"
+
+
+def run_part(spec):
+    """D-300: one part of the tests (K/N) on a fresh g++ build; nothing else."""
+    k, n = (int(x) for x in spec.split("/"))
+    os.makedirs(PARTS_DIR, exist_ok=True)
+    results = []
+    gcc = build(results, "g++", "gcc")
+    if not gcc:
+        print("build failed:", results[-1]["measured"])
+        return 2
+    jsonl, times, meta, log = part_files(k, n)
+    for f in (jsonl, times, meta, log):
+        if os.path.exists(f):
+            os.remove(f)
+    weights = TIMES if os.path.exists(TIMES) else None
+    args = [gcc, "test", "--json", jsonl, "--part", spec, "--times", times] + (["--weights", weights] if weights else []) + (["--quick"] if QUICK else [])
+    code, out, secs = run(args, timeout=7200)
+    open(log, "w").write(out)
+    ran = [l.split()[0] for l in open(times) if l.strip()] if os.path.exists(times) else []
+    json.dump({"part": spec, "binary_md5": md5_of(gcc), "weights_md5": md5_of(weights) if weights else None,
+               "quick": QUICK, "exit": code, "seconds": secs, "tests": ran}, open(meta, "w"), indent=2)
+    print(f"part {spec}: {len(ran)} tests in {secs:.0f} s, exit {code}")
+    return 0 if code in (0, 1) else 2
+
+
+def merge_parts(n, gcc, results):
+    """D-300: the parts' results as the test step's, after checking they belong together."""
+    problems = []
+    rows, logs, times = [], "", []
+    code, out, _ = run([gcc, "list"])
+    registered = [l.strip() for l in out.splitlines() if l.strip()]
+    binary = md5_of(gcc)
+    seen = {}
+    weights = set()
+    for k in range(n):
+        jsonl, tfile, meta, log = part_files(k, n)
+        if not (os.path.exists(meta) and os.path.exists(jsonl)):
+            problems.append(f"part {k}/{n} missing")
+            continue
+        m = json.load(open(meta))
+        if m.get("binary_md5") != binary:
+            problems.append(f"part {k}/{n} ran on another binary")
+        if bool(m.get("quick")) != QUICK:
+            problems.append(f"part {k}/{n} quick={m.get('quick')}")
+        if m.get("exit") not in (0, 1):
+            problems.append(f"part {k}/{n} exit {m.get('exit')}")
+        weights.add(m.get("weights_md5"))
+        for t in m.get("tests", []):
+            seen[t] = seen.get(t, 0) + 1
+        rows.extend(json.loads(l) for l in open(jsonl) if l.strip())
+        SPLIT["seconds"] += float(m.get("seconds", 0.0))
+        if os.path.exists(log):
+            logs += open(log).read()
+        if os.path.exists(tfile):
+            times.extend(l for l in open(tfile) if l.strip())
+    if len(weights) > 1:
+        problems.append("parts dealt with different weights")
+    missing = [t for t in registered if t not in seen]
+    twice = [t for t, c in seen.items() if c > 1]
+    extra = [t for t in seen if t not in registered]
+    if missing:
+        problems.append(f"{len(missing)} tests in no part ({', '.join(missing[:4])})")
+    if twice:
+        problems.append(f"{len(twice)} tests in two parts ({', '.join(twice[:4])})")
+    if extra:
+        problems.append(f"{len(extra)} tests not registered ({', '.join(extra[:4])})")
+    # The plain unit expectations are one check over every test: summed over the parts.
+    unit = [r for r in rows if r["id"] == "unit.expectations"]
+    rows = [r for r in rows if r["id"] != "unit.expectations"]
+    if unit:
+        total = sum(int(r["metrics"].get("total", 0)) for r in unit)
+        failed = sum(int(r["metrics"].get("failed", 0)) for r in unit)
+        rows.append({"tier": 1, "id": "unit.expectations", "title": unit[0]["title"], "pass": failed == 0,
+                     "measured": f"{total} expectations, {failed} failed", "metrics": {"total": total, "failed": failed}})
+    results.extend(rows)
+    SPLIT["parts"] = n
+    open(os.path.join(WORK, "test_gcc.log"), "w").write(logs)
+    if not problems and times:
+        open(TIMES, "w").write("".join(times))   # the next split's weights
+    add(results, 1, "T1.harness.parts", f"D-300 the split run's {n} parts are one run: the same binary and weights, every registered test exactly once",
+        not problems, f"{n} parts, {len(seen)} of {len(registered)} tests" + ("" if not problems else "; " + "; ".join(problems)),
+        {"parts": n, "tests": len(seen)})
 
 
 def run(cmd, cwd=PLUGIN, timeout=3600, env=None):
@@ -50,14 +169,24 @@ def add(results, tier, cid, title, ok, measured, metrics=None):
 
 def build(results, compiler, tag):
     bdir = os.path.join(HERE, "build", "cmake-" + tag)
-    code, out, secs = run(["cmake", "-S", HERE, "-B", bdir, "-DCMAKE_CXX_COMPILER=" + compiler, "-G", "Unix Makefiles"])
-    if code == 0:
-        code, out, secs2 = run(["cmake", "--build", bdir, "-j2"])
-        secs += secs2
-    exe = os.path.join(HERE, "build", "univerify")
-    dst = os.path.join(HERE, "build", "univerify-" + tag)
-    if code == 0 and os.path.exists(exe):
-        shutil.copy2(exe, dst)
+    # One build at a time: a split run's parts started together on a fresh tree both configure the same
+    # build directory, and CMake's configure fails under the race (gate 296). The second waits, then
+    # finds it built.
+    os.makedirs(os.path.join(HERE, "build"), exist_ok=True)
+    with open(os.path.join(HERE, "build", "build-" + tag + ".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        code, out, secs = run(["cmake", "-S", HERE, "-B", bdir, "-DCMAKE_CXX_COMPILER=" + compiler, "-G", "Unix Makefiles"])
+        if code == 0:
+            code, out, secs2 = run(["cmake", "--build", bdir, "-j2"])
+            secs += secs2
+        exe = os.path.join(HERE, "build", "univerify")
+        dst = os.path.join(HERE, "build", "univerify-" + tag)
+        if code == 0 and os.path.exists(exe):
+            # Copied beside it, then renamed over it: a split run's other part may be running the old
+            # one ("Text file busy" on a copy in place; a rename leaves the running file intact).
+            tmp = dst + ".tmp%d" % os.getpid()
+            shutil.copy2(exe, tmp)
+            os.replace(tmp, dst)
     errs = [l for l in out.splitlines() if "error" in l.lower() or "warning" in l.lower()][:8]
     add(results, 1, "T1.build." + tag, f"Harness and UniCore build with {compiler}, -Wall -Wextra -Werror, C++17",
         code == 0, f"built in {secs:.0f} s" if code == 0 else "BUILD FAILED: " + " | ".join(errs), {"seconds": secs})
@@ -226,7 +355,8 @@ def write_report(results, unverified, total_secs):
     L.append("| | |")
     L.append("| --- | --- |")
     L.append(f"| Commit | `{head}`{' + uncommitted changes' if dirty else ''} (branch `{git('rev-parse', '--abbrev-ref', 'HEAD')}`) |")
-    L.append(f"| Run | {now}, {total_secs:.0f} s{' — QUICK MODE, not a gate run' if QUICK else ''} |")
+    split = f" (split: {SPLIT['parts']} parts of the tests, {SPLIT['seconds']:.0f} s, run before it, D-300)" if SPLIT["parts"] else ""
+    L.append(f"| Run | {now}, {total_secs:.0f} s{split}{' — QUICK MODE, not a gate run' if QUICK else ''} |")
     L.append(f"| Environment tier reached | Tier {reached} offline (Tier 4 static only: no Unreal, no DXC here — see ENVIRONMENT.md) |")
     L.append(f"| Checks | {len(results)} run, {len(results) - len(failed)} pass, **{len(failed)} fail** |")
     L.append("")
@@ -303,10 +433,16 @@ def main():
     jsonl = os.path.join(WORK, "results.jsonl")
     if os.path.exists(jsonl):
         os.remove(jsonl)
-    if gcc:
-        args = [gcc, "test", "--json", jsonl] + (["--quick"] if QUICK else [])
+    parts = arg_value("--parts")
+    if gcc and parts:
+        merge_parts(int(parts), gcc, results)   # D-300: the tests ran in parts beforehand
+    elif gcc:
+        single_times = os.path.join(WORK, "test_times.single")
+        args = [gcc, "test", "--json", jsonl, "--times", single_times] + (["--quick"] if QUICK else [])
         code, out, secs = run(args, timeout=7200)
         open(os.path.join(WORK, "test_gcc.log"), "w").write(out)
+        if code in (0, 1) and not QUICK and os.path.exists(single_times):
+            shutil.copy2(single_times, TIMES)   # D-300: the split's weights from a full run too
         if os.path.exists(jsonl):
             results.extend(json.loads(l) for l in open(jsonl) if l.strip())
         if code not in (0, 1):
@@ -397,4 +533,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if arg_value("--part"):
+        sys.exit(run_part(arg_value("--part")))
     sys.exit(main())

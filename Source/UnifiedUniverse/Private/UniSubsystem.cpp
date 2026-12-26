@@ -449,6 +449,7 @@ void UUniSubsystem::EnableUniverse(const FString& Scene)
 	{
 		if (Fc) { BodyFactories.Add(NewObject<UUniBodyFactory>(this, Fc)); }
 	}
+	bHomeDayPlanet = false;   // D-306: set by the home start
 	if (SceneName == TEXT("home")) { BeginHomeStart(); }
 	UniRenderHooks::EnsureRegistered();
 	UniRenderHooks::SetActive(true);
@@ -1327,6 +1328,14 @@ void UUniSubsystem::PushFrame()
 	F.DeltaMag = EffectiveDeltaMag;   // D-154: owner sensitivity + travel boost
 	F.ExposureBias = ExposureBias + TravelExposureMag;   // D-205
 	F.BackdropScale = BackdropDayScale;                  // D-296
+	F.bVolumeDaySkip = bVolumeDaySkip;                   // D-305
+	if (bVolumeDaySkip != bVolumeDaySkipWas)
+	{
+		UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: %s (D-305: the backdrop at %.3f of its light under the day sky; uu.Planet.DaySkipVolume)"),
+			bVolumeDaySkip ? TEXT("daylight: the volume is not marched") : TEXT("dusk: the volume is marched again, from its kept history"),
+			BackdropDayScale);
+		bVolumeDaySkipWas = bVolumeDaySkip;
+	}
 	F.WorldYaw = WorldTurn.Yaw;                          // D-299
 	F.bEnabled = true;
 	F.FrameNumber = FrameCounter;

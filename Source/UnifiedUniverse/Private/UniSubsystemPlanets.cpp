@@ -38,17 +38,29 @@
 static TAutoConsoleVariable<int32> CVarUniPlanetFrame(TEXT("uu.Planet.Frame"), 1, TEXT("D-293: near a planet (Local mode) the world is its frame: its centre the origin, the planet still, the universe moving round it. 0: never (the planet moves along its orbit through the world, as before)."));
 static TAutoConsoleVariable<float> CVarUniPlanetFrameRadii(TEXT("uu.Planet.FrameRadii"), 3.0f, TEXT("D-293: the planet's frame holds within this many of its radii of its centre (entered there, left at uu.Planet.FrameExit x it)."));
 static TAutoConsoleVariable<float> CVarUniPlanetFrameExit(TEXT("uu.Planet.FrameExit"), 1.2f, TEXT("D-293: the frame is left at this many times its radius (hysteresis)."));
+static TAutoConsoleVariable<float> CVarUniPlanetLeadSeconds(TEXT("uu.Planet.LeadSeconds"), 20.0f, TEXT("D-304: a planet's detailed body is built ahead of need: planets rank for uu.Planet.MaxLive by where they will be this many seconds ahead at the camera's motion (the one the camera closes on before the one it leaves), and a planet not yet promoted is built once the camera would reach it within this time (its build, ~10 s, behind its sprite). 0: by distance now, promoted planets only (D-297)."));
+static TAutoConsoleVariable<float> CVarUniPlanetLeadRadii(TEXT("uu.Planet.LeadRadii"), 2000.0f, TEXT("D-304: the farthest (in its radii from its surface) a planet not yet promoted is built ahead of need."));
+static TAutoConsoleVariable<float> CVarUniPlanetKeepSeconds(TEXT("uu.Planet.KeepSeconds"), 5.0f, TEXT("D-310: a planet's live detailed body stays live this many seconds after it last qualified (by uu.Planet.MaxLive's ranking and the lead), so a planet at the lead's edge isn't parked and woken every few frames (each wake of a building planet restarted its climate capture). 0: parked the frame it stops qualifying (D-304)."));
+static TAutoConsoleVariable<float> CVarUniPlanetSwitchMargin(TEXT("uu.Planet.SwitchMargin"), 0.2f, TEXT("D-310: a live detailed body keeps its place in uu.Planet.MaxLive's ranking against a rival less than this share nearer (its gaps ranked as if this much smaller). 0: none (D-304)."));
+static TAutoConsoleVariable<int32> CVarUniPlanetBackground(TEXT("uu.Planet.Background"), 1, TEXT("D-310: planets built while play goes on (every live one but the frame planet's: built ahead of the camera, in flight) build in the background: their bakes kept to VoxelPlanets' GPU budget (voxel.Planet.BuildGpuMs) so a build costs no frame hitch; the frame planet's (the player waits on it: the home start, or an arrival before it was ready) as fast as it goes. 0: every build in the foreground (D-304)."));
+static TAutoConsoleVariable<int32> CVarUniPlanetPrepare(TEXT("uu.Planet.Prepare"), 1, TEXT("D-310 (SHIPS_PLANETS.md 3.1 layer 3): planets' land bakes prepared in the background before their detailed bodies are made: the nearest planets of the active systems (or those the camera reaches within uu.Planet.PrepareLeadSeconds), up to uu.Planet.PrepareMax; a planet's body made later takes its bake as it stands (and every finished bake stays in the disk cache). 0: off (each body bakes its own when made)."));
+static TAutoConsoleVariable<float> CVarUniPlanetPrepareLeadSeconds(TEXT("uu.Planet.PrepareLeadSeconds"), 180.0f, TEXT("D-310: a planet's bake is prepared when the camera would reach it within this many seconds at its motion (as uu.Planet.LeadSeconds, further ahead: a background bake takes ~10-60 s)."));
+static TAutoConsoleVariable<float> CVarUniPlanetPrepareRadii(TEXT("uu.Planet.PrepareRadii"), 50000.0f, TEXT("D-310: and, moving or not, a planet within this many of its radii of its surface has its bake prepared."));
+static TAutoConsoleVariable<int32> CVarUniPlanetPrepareMax(TEXT("uu.Planet.PrepareMax"), 2, TEXT("D-310: planets prepared at once, nearest (by the lead) first; one bake runs at a time, the rest wait their turn."));
 static TAutoConsoleVariable<int32> CVarUniPlanetPool(TEXT("uu.Planet.Pool"), 1, TEXT("D-292: planets' detailed actors kept parked (dormant) after their frame is left, for an instant return; beyond this many the oldest is released. Each holds GBs of GPU memory."));
 static TAutoConsoleVariable<int32> CVarUniPlanetMaxLive(TEXT("uu.Planet.MaxLive"), 1, TEXT("D-297: planets with a live detailed body at once (the frame planet first, then the nearest promoted ones); the rest keep their sprites until they are among the nearest. Each holds GBs of GPU memory."));
 static TAutoConsoleVariable<int32> CVarUniPlanetPlaceholders(TEXT("uu.Planet.Placeholders"), 0, TEXT("D-297: 1: promoted planets a body factory makes get the old placeholder sphere as well (A/B); 0: never (their sprite stands in until the detailed body is ready). Planets no factory makes (ice giants; gas giants without uu.Planet.GasGiantClass) and stars always get theirs. Applies to planets promoted after the change."));
 static TAutoConsoleVariable<float> CVarUniPlanetMinG(TEXT("uu.Planet.MinG"), 0.3f, TEXT("D-293: play's lower limit on a planet's surface gravity, in g (applies to planets acquired after the change)."));
 static TAutoConsoleVariable<float> CVarUniPlanetMaxG(TEXT("uu.Planet.MaxG"), 2.0f, TEXT("D-293: play's upper limit on a planet's surface gravity, in g."));
 static TAutoConsoleVariable<float> CVarUniHomeTimeout(TEXT("uu.Home.Timeout"), 300.0f, TEXT("D-293: seconds the home start waits for the planet's ground, then for its collision, before giving up (logged as an error; the pawn stays held, uu.Fly moves it). Generous: a first run compiles the planet's shaders."));
+static TAutoConsoleVariable<float> CVarUniPlanetDaySkipVolume(TEXT("uu.Planet.DaySkipVolume"), 0.01f, TEXT("D-305: below this share of the backdrop's light under a planet's day sky (uu.Planet.DaySkyHide), the volume (the galaxy's glow, nebulae, the web) is not marched at all: its GPU time saved in daylight. It returns at dusk from its kept history, without a full march. 0: always marched (D-296's scale only)."));
 static TAutoConsoleVariable<float> CVarUniPlanetDaySkyHide(TEXT("uu.Planet.DaySkyHide"), 1.0f, TEXT("D-296: how much of the backdrop (the galaxy's glow and the stars) a planet's day sky hides, at noon near the ground: its light x (1 - this x the daylight). The sprites also fade by the atmosphere's own sky brightness per pixel (uu.Sprite.SkyFadeStart / End); this is the glow's, which is drawn before the atmosphere. 0: none."));
 static TAutoConsoleVariable<float> CVarUniPlanetDaySkyHeightKm(TEXT("uu.Planet.DaySkyHeightKm"), 40.0f, TEXT("D-296: the height above the planet's surface by which its day sky no longer hides the backdrop (from a fifth of it up)."));
 static TAutoConsoleVariable<float> CVarUniHomeWaitAltitude(TEXT("uu.Home.WaitAltitudeM"), 3000.0f, TEXT("D-293: metres above sea level the pawn waits, held, while the home planet builds."));
 static TAutoConsoleVariable<float> CVarUniPlanetDayHours(TEXT("uu.Planet.DayHours"), 24.0f,
 	TEXT("D-299: the planets' solar day, hours of universe time (uu.TimeScale 1: real hours; it scales with the clock as the orbits do): every planet turns about the universe's +Z once in 1 / (1 / day + 1 / year), so its sun comes back once a day and the year shows in the day's drift. The world turns with the planet whose frame it is in (the ground stays put, the sky goes round). 0: no spin (planets keep their turn at the epoch)."));
+static TAutoConsoleVariable<int32> CVarUniPlanetSeededDays(TEXT("uu.Planet.SeededDays"), 1,
+	TEXT("D-306: 1: each planet its own day, from its seed (rocky 10-100 h, giants 9-20 h; close in, tidally locked: one turn an orbit), and its own turn at the epoch; the home planet keeps uu.Planet.DayHours. 0: every planet uu.Planet.DayHours, no turn at the epoch (D-299). The day scales with uu.TimeScale either way."));
 
 namespace
 {
@@ -60,6 +72,15 @@ namespace
 	const TCHAR* AtmoName(int32 A)
 	{
 		switch (A) { case 1: return TEXT("air alone"); case 2: return TEXT("weather"); case 3: return TEXT("gas giant"); default: return TEXT("none"); }
+	}
+
+	/** D-306: a planet's day, for the log. */
+	FString DayText(const UniCore::FPlanetDay& D)
+	{
+		if (!(D.PeriodS > 0.0)) { return TEXT("no turn"); }
+		if (D.bLocked) { return FString::Printf(TEXT("tidally locked (one turn in %.1f days)"), D.PeriodS / 86400.0); }
+		return FString::Printf(TEXT("a %.1f h day (%s; turn %.2f h, %.0f deg at the epoch)"), D.SolarDayS / 3600.0,
+			D.bSet ? TEXT("set") : TEXT("its own"), D.PeriodS / 3600.0, D.Phase0 * 57.29577951308232);
 	}
 }
 
@@ -137,6 +158,7 @@ FUniBodyDesc UUniSubsystem::DescOf(const UniCore::FActiveSystem& A, int32 Ordina
 	D.bOcean = Pr.bOcean;
 	D.SurfaceGravity = Pr.SurfaceGravity;
 	D.TeqK = Pr.TeqK;
+	D.DayS = PlanetDayOf(P).ClockDayS();   // D-306
 	return D;
 }
 
@@ -148,12 +170,17 @@ UniCore::FCoord UUniSubsystem::LocalCamera(const FVector& ViewLoc, UniCore::FVec
 		UniCore::FVec3d{ V.X + double(LocalAnchorFrac.X), V.Y + double(LocalAnchorFrac.Y), V.Z + double(LocalAnchorFrac.Z) }, OutFrac);
 }
 
+UniCore::FPlanetDay UUniSubsystem::PlanetDayOf(const UniCore::FPlanet& P) const
+{
+	const double DayS = 3600.0 * double(FMath::Max(CVarUniPlanetDayHours.GetValueOnGameThread(), 0.0f));
+	const bool bHome = bHomeDayPlanet && P.Seed == HomeDayPlanetSeed;
+	return UniCore::PlanetDayOf(P, DayS, bHome || CVarUniPlanetSeededDays.GetValueOnGameThread() == 0);
+}
+
 double UUniSubsystem::PlanetSpinNow(const UniCore::FActiveSystem& A, int32 Ordinal) const
 {
 	if (Ordinal < 0 || size_t(Ordinal) >= A.Sys.Planets.size()) { return 0.0; }
-	const double DayS = 3600.0 * double(FMath::Max(CVarUniPlanetDayHours.GetValueOnGameThread(), 0.0f));
-	if (DayS <= 0.0) { return 0.0; }
-	return UniCore::SpinAngle(UniverseTime, UniCore::PlanetSpinPeriodS(A.Sys.Planets[size_t(Ordinal)], DayS));
+	return UniCore::PlanetSpinAt(PlanetDayOf(A.Sys.Planets[size_t(Ordinal)]), UniverseTime);
 }
 
 void UUniSubsystem::LeaveBodyFrame(const TCHAR* Why)
@@ -235,10 +262,10 @@ void UUniSubsystem::UpdateBodyFrame(FVector& InOutViewLoc)
 	BodyFrame.RadiusCm = BodyFrame.Desc.RadiusCm;
 	BodyFrame.FrameRadiusCm = FrameRadii * BodyFrame.RadiusCm;
 	WorldTurn.Follow(uint32(BodyFrame.Desc.PlanetSeed), PlanetSpinNow(*Best, BestOrdinal));   // D-299: from the world's turn now, no jump
-	UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: entered planet %08x's frame (star %08x #%d, radius %s, %s%s, %.2f g); the world moved by %s"),
+	UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: entered planet %08x's frame (star %08x #%d, radius %s, %s%s, %.2f g, %s); the world moved by %s"),
 		uint32(BodyFrame.Desc.PlanetSeed), BodyFrame.StarSeed, BestOrdinal, UTF8_TO_TCHAR(UniCore::FormatDistance(BodyFrame.RadiusCm).c_str()),
 		AtmoName(BodyFrame.Desc.Atmosphere), BodyFrame.Desc.bOcean ? TEXT(", seas") : TEXT(""), BodyFrame.Desc.SurfaceGravity / UniCore::PlanetPropsConst::EarthG,
-		UTF8_TO_TCHAR(UniCore::FormatDistance(UniCore::Length(Sh)).c_str()));
+		*DayText(PlanetDayOf(Best->Sys.Planets[size_t(BestOrdinal)])), UTF8_TO_TCHAR(UniCore::FormatDistance(UniCore::Length(Sh)).c_str()));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -304,6 +331,7 @@ bool UUniSubsystem::WantsPlaceholder(const UniCore::FPromotedBody& B)
 void UUniSubsystem::UpdateDetailedBodies(const FVector& ViewLoc)
 {
 	BackdropDayScale = 1.0f;   // D-296: set below while a planet with air is the frame
+	bVolumeDaySkip = false;    // D-305: likewise
 	bDetailedLit = false;
 	UWorld* World = GetWorld();
 	if (!World || !Systems) { return; }
@@ -322,20 +350,102 @@ void UUniSubsystem::UpdateDetailedBodies(const FVector& ViewLoc)
 	// D-297: the planets that get a detailed body this frame: every promoted planet a factory
 	// makes (D-119: within 10,000 km of its surface or 0.02 rad across), the frame planet first,
 	// then the nearest, up to uu.Planet.MaxLive.
-	struct FWant { uint32 Seed; uint32 StarSeed; double Gap; };
+	// D-304: ranked by where each will be uu.Planet.LeadSeconds ahead at the camera's motion (its
+	// gap less what the camera closes of it meanwhile), so a planet the camera heads for is built
+	// before the one it leaves; the gap now itself at rest or with no lead.
+	const double LeadS = double(FMath::Max(CVarUniPlanetLeadSeconds.GetValueOnGameThread(), 0.0f));
+	const double StepLen = bCameraStepValid ? CameraStepCm.Size() : 0.0;
+	const bool bLead = LeadS > 0.0 && StepLen > 0.0 && CameraSpeedCmPerS > 0.0;
+	// The gap ahead (Lead seconds ahead), and the gap now, from a planet's centre offset from the
+	// camera.
+	const bool bMoving = StepLen > 0.0 && CameraSpeedCmPerS > 0.0;
+	const UniCore::FVec3d Dir = bMoving ? UniCore::FVec3d{ CameraStepCm.X / StepLen, CameraStepCm.Y / StepLen, CameraStepCm.Z / StepLen } : UniCore::FVec3d{};
+	auto GapAheadBy = [&](const UniCore::FVec3d& ToPlanet, double RadiusCm, double Lead, double& OutGapNow)
+	{
+		const double Dist = UniCore::Length(ToPlanet);
+		OutGapNow = Dist - RadiusCm;
+		if (!bMoving || Lead <= 0.0 || Dist <= 0.0) { return OutGapNow; }
+		const double Closing = CameraSpeedCmPerS * (Dir.X * ToPlanet.X + Dir.Y * ToPlanet.Y + Dir.Z * ToPlanet.Z) / Dist;
+		return FMath::Max(OutGapNow - Closing * Lead, 0.0);
+	};
+	auto GapAhead = [&](const UniCore::FVec3d& ToPlanet, double RadiusCm, double& OutGapNow)
+	{
+		return GapAheadBy(ToPlanet, RadiusCm, bLead ? LeadS : 0.0, OutGapNow);
+	};
+	// A planet's centre from the camera (its coordinate and fraction less the camera's).
+	auto FromCamera = [&](const UniCore::FCoord& O, const UniCore::FVec3f& F)
+	{
+		const UniCore::FVec3d Rel = UniCore::ToDouble(UniCore::Sub(O, Cam));
+		return UniCore::FVec3d{ Rel.X + double(F.X) - double(CamF.X), Rel.Y + double(F.Y) - double(CamF.Y), Rel.Z + double(F.Z) - double(CamF.Z) };
+	};
+	struct FWant { uint32 Seed; uint32 StarSeed; double Gap; double GapNow; };
 	TArray<FWant> Want;
 	for (const auto& KV : Promoter.Promoted())
 	{
 		const UniCore::FPromotedBody& B = KV.second;
 		if (B.bStar || !HasDetailedBody(KV.first)) { continue; }
-		const double Gap = UniCore::Length(UniCore::ToDouble(UniCore::Sub(B.Coord, Cam))) - B.RadiusCm;
-		Want.Add(FWant{ KV.first, B.SystemSeed, KV.first == FrameSeed ? -1.0e300 : Gap });
+		double GapNow = 0.0;
+		const double Gap = GapAhead(UniCore::ToDouble(UniCore::Sub(B.Coord, Cam)), B.RadiusCm, GapNow);
+		Want.Add(FWant{ KV.first, B.SystemSeed, KV.first == FrameSeed ? -1.0e300 : Gap, GapNow });
 	}
 	if (BodyFrame.bActive && FactoryFor(BodyFrame.Desc) && !Want.ContainsByPredicate([&](const FWant& W) { return W.Seed == FrameSeed; }))
 	{
-		Want.Add(FWant{ FrameSeed, BodyFrame.StarSeed, -1.0e300 });
+		Want.Add(FWant{ FrameSeed, BodyFrame.StarSeed, -1.0e300, -1.0e300 });
 	}
-	Want.Sort([](const FWant& A, const FWant& B) { return A.Gap < B.Gap; });
+	// D-304: and a planet not promoted yet that the camera would reach within the lead (and
+	// within uu.Planet.LeadRadii), if a factory makes it.
+	if (bLead)
+	{
+		const double LeadRadii = double(FMath::Max(CVarUniPlanetLeadRadii.GetValueOnGameThread(), 0.0f));
+		for (const auto& KV : Systems->ActiveSystems())
+		{
+			const UniCore::FActiveSystem& A = KV.second;
+			for (size_t I = 0; I < A.Sys.Planets.size(); ++I)
+			{
+				const UniCore::FPlanet& P = A.Sys.Planets[I];
+				if (Want.ContainsByPredicate([&](const FWant& W) { return W.Seed == P.Seed; })) { continue; }
+				UniCore::FCoord O;
+				UniCore::FVec3f F;
+				UniCore::PlanetCentreAt(A.Star, P, UniverseTime, O, F);
+				const UniCore::FVec3d Rel = UniCore::ToDouble(UniCore::Sub(O, Cam));
+				double GapNow = 0.0;
+				const double Gap = GapAhead(UniCore::FVec3d{ Rel.X + double(F.X) - double(CamF.X), Rel.Y + double(F.Y) - double(CamF.Y), Rel.Z + double(F.Z) - double(CamF.Z) }, P.RadiusCm, GapNow);
+				if (Gap > 0.0 || GapNow > LeadRadii * P.RadiusCm) { continue; }   // not reached within the lead
+				if (!FactoryFor(DescOf(A, int32(I)))) { continue; }
+				Want.Add(FWant{ P.Seed, A.Sys.StarSeed, Gap, GapNow });
+			}
+		}
+	}
+	// D-310: a live body stays wanted uu.Planet.KeepSeconds after it last qualified (D-304's ranking
+	// flipped a planet at the lead's edge, 2000 radii, in and out every few frames: each wake of a
+	// building planet restarted its climate capture, and its bake only advanced while awake), and
+	// ranks ahead of a rival less than uu.Planet.SwitchMargin nearer.
+	{
+		const double KeepS = double(FMath::Max(CVarUniPlanetKeepSeconds.GetValueOnGameThread(), 0.0f));
+		const double Margin = FMath::Clamp(double(CVarUniPlanetSwitchMargin.GetValueOnGameThread()), 0.0, 0.9);
+		for (const FWant& W : Want)
+		{
+			if (FDetailedBody* D = DetailedBodies.Find(W.Seed)) { D->WantedAt = Now; }
+		}
+		for (const auto& KV : DetailedBodies)
+		{
+			const FDetailedBody& D = KV.Value;
+			if (D.bParked || Now - D.WantedAt > KeepS || Want.ContainsByPredicate([&](const FWant& W) { return W.Seed == KV.Key; })) { continue; }
+			UniCore::FCoord O;
+			UniCore::FVec3f F;
+			if (!PlanetCentreOf(uint32(D.Desc.StarSeed), D.Desc.Ordinal, UniverseTime, O, F)) { continue; }
+			double GapNow = 0.0;
+			const double Gap = GapAhead(FromCamera(O, F), D.Desc.RadiusCm, GapNow);
+			Want.Add(FWant{ KV.Key, uint32(D.Desc.StarSeed), Gap, GapNow });
+		}
+		for (FWant& W : Want)
+		{
+			const FDetailedBody* D = DetailedBodies.Find(W.Seed);
+			if (D && !D->bParked && W.Seed != FrameSeed && W.Gap > 0.0) { W.Gap *= 1.0 - Margin; }
+			if (D && !D->bParked && W.Seed != FrameSeed && W.GapNow > 0.0) { W.GapNow *= 1.0 - Margin; }
+		}
+	}
+	Want.Sort([](const FWant& A, const FWant& B) { return A.Gap != B.Gap ? A.Gap < B.Gap : A.GapNow < B.GapNow; });
 	const int32 MaxLive = FMath::Max(1, CVarUniPlanetMaxLive.GetValueOnGameThread());
 	if (Want.Num() > MaxLive) { Want.SetNum(MaxLive); }
 
@@ -373,10 +483,11 @@ void UUniSubsystem::UpdateDetailedBodies(const FVector& ViewLoc)
 			N.Actor = Body;
 			N.Factory = Fac;
 			N.Desc = Desc;
+			N.WantedAt = Now;
 			DetailedBodies.Add(W.Seed, N);
 			D = DetailedBodies.Find(W.Seed);
 			UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: planet %08x's detailed body acquired (%s), %s from its surface"), W.Seed, *Body->GetClass()->GetName(),
-				UTF8_TO_TCHAR(UniCore::FormatDistance(FMath::Max(W.Gap, 0.0)).c_str()));
+				UTF8_TO_TCHAR(UniCore::FormatDistance(FMath::Max(W.GapNow, 0.0)).c_str()));
 		}
 		else if (D->bParked)
 		{
@@ -386,6 +497,9 @@ void UUniSubsystem::UpdateDetailedBodies(const FVector& ViewLoc)
 			UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: planet %08x's detailed body woken (warm return)"), W.Seed);
 		}
 		Live.Add(W.Seed);
+		// D-310: built in the background (to VoxelPlanets' GPU budget) unless it is the frame
+		// planet: the player waits on that one (the home start, or an arrival before it was ready).
+		Fac->SetBackground(Body, CVarUniPlanetBackground.GetValueOnGameThread() != 0 && W.Seed != FrameSeed);
 		if (!Body->GetActorLocation().Equals(Where, 0.01) || !Body->GetActorQuat().Equals(Turn, 1.0e-10))   // the frame planet's turn is constant: set once
 		{
 			Body->SetActorLocationAndRotation(Where, Turn, false, nullptr, ETeleportType::TeleportPhysics);
@@ -405,6 +519,7 @@ void UUniSubsystem::UpdateDetailedBodies(const FVector& ViewLoc)
 			const double TopCm = 1.0e5 * double(FMath::Max(CVarUniPlanetDaySkyHeightKm.GetValueOnGameThread(), 0.1f));
 			const double Low = 1.0 - FMath::SmoothStep(0.2 * TopCm, TopCm, Rv - D->Desc.RadiusCm);
 			BackdropDayScale = float(1.0 - FMath::Clamp(double(CVarUniPlanetDaySkyHide.GetValueOnGameThread()), 0.0, 1.0) * Day * Low);
+			bVolumeDaySkip = BackdropDayScale < CVarUniPlanetDaySkipVolume.GetValueOnGameThread();   // D-305
 		}
 		const bool bWas = D->bReady;
 		D->bReady = Fac->IsReady(Body);
@@ -455,6 +570,49 @@ void UUniSubsystem::UpdateDetailedBodies(const FVector& ViewLoc)
 		const bool bHide = D && !D->bParked && D->bReady;
 		if (B->IsHidden() != bHide) { B->SetActorHiddenInGame(bHide); }
 	}
+
+	// D-310 (SHIPS_PLANETS.md 3.1 layer 3): the planets likely next have their bakes prepared
+	// before their bodies are made: those of the active systems the camera reaches within
+	// uu.Planet.PrepareLeadSeconds, or within uu.Planet.PrepareRadii of, nearest (by the lead)
+	// first; none that has a body (it bakes, or baked, its own).
+	if (CVarUniPlanetPrepare.GetValueOnGameThread() > 0)
+	{
+		const double PrepLeadS = double(FMath::Max(CVarUniPlanetPrepareLeadSeconds.GetValueOnGameThread(), 0.0f));
+		const double PrepRadii = double(FMath::Max(CVarUniPlanetPrepareRadii.GetValueOnGameThread(), 0.0f));
+		struct FPrep { FUniBodyDesc Desc; UUniBodyFactory* Fac; double Gap; double GapNow; };
+		TArray<FPrep> Preps;
+		for (const auto& KV : Systems->ActiveSystems())
+		{
+			const UniCore::FActiveSystem& A = KV.second;
+			for (size_t I = 0; I < A.Sys.Planets.size(); ++I)
+			{
+				const UniCore::FPlanet& P = A.Sys.Planets[I];
+				if (DetailedBodies.Contains(P.Seed)) { continue; }
+				UniCore::FCoord O;
+				UniCore::FVec3f F;
+				UniCore::PlanetCentreAt(A.Star, P, UniverseTime, O, F);
+				double GapNow = 0.0;
+				const double Gap = GapAheadBy(FromCamera(O, F), P.RadiusCm, PrepLeadS, GapNow);
+				if (Gap > 0.0 && GapNow > PrepRadii * P.RadiusCm) { continue; }   // neither reached within the lead nor near
+				const FUniBodyDesc Desc = DescOf(A, int32(I));
+				UUniBodyFactory* Fac = FactoryFor(Desc);
+				if (!Fac) { continue; }
+				Preps.Add(FPrep{ Desc, Fac, Gap, GapNow });
+			}
+		}
+		Preps.Sort([](const FPrep& A, const FPrep& B) { return A.Gap != B.Gap ? A.Gap < B.Gap : A.GapNow < B.GapNow; });
+		const int32 MaxPrep = FMath::Max(0, CVarUniPlanetPrepareMax.GetValueOnGameThread());
+		int32 Prepping = 0;
+		for (const FPrep& Each : Preps)
+		{
+			if (Prepping >= MaxPrep) { break; }
+			if (Each.Fac->Prepare(Each.Desc)) { ++Prepping; }   // false: nothing to prepare (a giant)
+		}
+	}
+	for (const TObjectPtr<UUniBodyFactory>& Factory : BodyFactories)
+	{
+		if (Factory) { Factory->TickPrepare(); }
+	}
 }
 
 void UUniSubsystem::ReleaseDetailedBodies()
@@ -464,6 +622,11 @@ void UUniSubsystem::ReleaseDetailedBodies()
 		if (UUniBodyFactory* Fac = KV.Value.Factory.Get()) { Fac->Release(KV.Value.Actor.Get()); }
 	}
 	DetailedBodies.Reset();
+	// D-310: and what was prepared for bodies not made yet.
+	for (const TObjectPtr<UUniBodyFactory>& Factory : BodyFactories)
+	{
+		if (Factory) { Factory->ReleasePrepared(); }
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -503,6 +666,9 @@ void UUniSubsystem::BeginHomeStart()
 	const UniCore::u32 Off[3] = { Rec.A[0], Rec.A[1], Rec.A[2] };
 	const UniCore::FCoord StarC = UniCore::ObjectCoord(K, Off);
 	const UniCore::FPlanet& P = Sys.Planets[size_t(Ordinal)];
+	// D-306: the home planet keeps the set day (uu.Planet.DayHours), at no turn at the epoch.
+	bHomeDayPlanet = true;
+	HomeDayPlanetSeed = P.Seed;
 	UniCore::FCoord O;
 	UniCore::FVec3f F;
 	UniCore::PlanetCentreAt(StarC, P, UniverseTime, O, F);
@@ -541,9 +707,9 @@ void UUniSubsystem::BeginHomeStart()
 	BodyFrame.FrameRadiusCm = double(FMath::Max(CVarUniPlanetFrameRadii.GetValueOnGameThread(), 1.05f)) * P.RadiusCm;
 	StartPhase = EStartPhase::WaitPawn;
 	StartPhaseSince = FPlatformTime::Seconds();
-	UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: home start: star seed %u, planet #%d %08x (radius %s, %s%s, %.2f g, Teq %.0f K); waiting %.0f m up for the ground (%d spawn candidates)"),
+	UE_LOG(LogUnifiedUniverse, Log, TEXT("UnifiedUniverse: home start: star seed %u, planet #%d %08x (radius %s, %s%s, %.2f g, Teq %.0f K, %s); waiting %.0f m up for the ground (%d spawn candidates)"),
 		An.Seed, Ordinal, P.Seed, UTF8_TO_TCHAR(UniCore::FormatDistance(P.RadiusCm).c_str()), AtmoName(BodyFrame.Desc.Atmosphere), BodyFrame.Desc.bOcean ? TEXT(", seas") : TEXT(""),
-		BodyFrame.Desc.SurfaceGravity / UniCore::PlanetPropsConst::EarthG, BodyFrame.Desc.TeqK, double(CVarUniHomeWaitAltitude.GetValueOnGameThread()), int32(StartCandidates.size()));
+		BodyFrame.Desc.SurfaceGravity / UniCore::PlanetPropsConst::EarthG, BodyFrame.Desc.TeqK, *DayText(PlanetDayOf(P)), double(CVarUniHomeWaitAltitude.GetValueOnGameThread()), int32(StartCandidates.size()));
 }
 
 void UUniSubsystem::UpdateHomeStart(const FVector& /*ViewLoc*/)

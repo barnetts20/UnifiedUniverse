@@ -51,6 +51,11 @@ struct UNIFIEDUNIVERSE_API FUniBodyDesc
 	/** Equilibrium temperature, K. */
 	UPROPERTY(BlueprintReadOnly, Category = "Universe|Body")
 	double TeqK = 0.0;
+
+	/** D-306: the day its clocks follow (its weather's), s of universe time: its solar day, or a
+	 *  tidally locked planet's turn (one an orbit). 0: it does not turn (uu.Planet.DayHours 0). */
+	UPROPERTY(BlueprintReadOnly, Category = "Universe|Body")
+	double DayS = 0.0;
 };
 
 /** The ground under a point, as the planet's own density has it (before any terrain is meshed). */
@@ -111,6 +116,24 @@ public:
 
 	/** Wake a parked body (the same planet). */
 	virtual void Wake(AActor* Body, const FUniBodyDesc& Desc) {}
+
+	/** D-310: every frame while live: whether its build (if it is still building) goes on in the
+	 *  background, kept to a GPU budget while play goes on (a planet built ahead of the camera), or in
+	 *  the foreground, as fast as it goes (the player waits on it: the frame planet). */
+	virtual void SetBackground(AActor* Body, bool bBackground) {}
+
+	/** D-310 (SHIPS_PLANETS.md §3.1 layer 3): prepare a planet's heavy, deterministic build data
+	 *  ahead of its actor (the voxel planet's land bake), in the background. Called every frame for
+	 *  each planet wanted, most wanted first; a planet's actor made later takes what was prepared.
+	 *  False: nothing to prepare for this planet (it doesn't count against uu.Planet.PrepareMax). */
+	virtual bool Prepare(const FUniBodyDesc& Desc) { return false; }
+
+	/** D-310: once a frame, after the Prepare calls: advance the preparation (what is no longer
+	 *  asked for is let go after a while). */
+	virtual void TickPrepare() {}
+
+	/** D-310: drop everything prepared (the scene or the world ends). */
+	virtual void ReleasePrepared() {}
 
 	/** Let it go for good. */
 	virtual void Release(AActor* Body);

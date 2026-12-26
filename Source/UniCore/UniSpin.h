@@ -17,8 +17,14 @@
 // goes once round a year at any inclination below 90 degrees (the orbits are prograde about +Z;
 // a retrograde one takes the year off). The axis is +Z for every
 // planet for now: the obliquity is the orbit's inclination (0-4 degrees), so the seasons are faint.
-// Seeded periods, phases and tilts (§6) come later on their own seed channels; a tilt makes the
-// world's turn a full rotation, not a yaw.
+//
+// EACH PLANET ITS OWN DAY (D-306, §6). A planet's solar day and its turn at the epoch are drawn from
+// its seed on their own channels (PLANET_DAY, PLANET_SPIN_PHASE): rocky planets 10-100 hours and
+// giants 9-20 hours, log-uniform; a planet close in on a prograde orbit (rocky under 30 days, a giant
+// under 5) is tidally locked: it turns once an orbit, the same face to its star, its sun standing
+// still in its sky. One planet can be given the set day instead, at no turn at the epoch (the home
+// planet: uu.Planet.DayHours), or every planet (seeded days off: D-299 as it was). Tilts come later
+// (a tilt makes the world's turn a full rotation, not a yaw).
 //
 // Engine-agnostic (no UE includes). Checked by T1.frame.spin (tests/test_spin.cpp).
 
@@ -35,6 +41,14 @@ namespace UniCore
 	{
 		constexpr double TwoPi = 6.283185307179586476925286766559;
 		constexpr double EarthDayS = 86400.0;
+		constexpr double HourS = 3600.0;
+		// D-306: the seeded days (hours, log-uniform) and the tidal lock's reach (orbit, days).
+		constexpr double RockyDayMinH = 10.0;
+		constexpr double RockyDayMaxH = 100.0;
+		constexpr double GiantDayMinH = 9.0;
+		constexpr double GiantDayMaxH = 20.0;
+		constexpr double RockyLockOrbitDays = 30.0;
+		constexpr double GiantLockOrbitDays = 5.0;
 	}
 
 	/** An angle into [0, 2 pi). */
@@ -68,6 +82,52 @@ namespace UniCore
 		return SiderealPeriodS(SolarDayS, P.PeriodS, std::cos(P.Inc) >= 0.0);
 	}
 
+	/** D-306: a planet's day. */
+	struct FPlanetDay
+	{
+		double SolarDayS = 0.0;   // the mean solar day (0: none: locked, or not turning)
+		double PeriodS = 0.0;     // its turn about +Z (0: it does not turn)
+		double Phase0 = 0.0;      // its turn at t = 0, radians
+		bool bLocked = false;     // tidally locked: one turn an orbit
+		bool bSet = false;        // the set day (not drawn from its seed)
+
+		/** The day its clocks follow (its weather's: the turn its Coriolis assumes): the solar day,
+		 *  or a locked planet's turn. 0: it does not turn. */
+		double ClockDayS() const { return bLocked ? PeriodS : SolarDayS; }
+	};
+
+	/** D-306: a planet's day. SetDayS <= 0: no planet turns. bSetDay: this planet takes the set day
+	 *  SetDayS at no turn at the epoch (the home planet; every planet with seeded days off). Else its
+	 *  own, from its seed (the header). */
+	inline FPlanetDay PlanetDayOf(const FPlanet& P, double SetDayS, bool bSetDay)
+	{
+		FPlanetDay D;
+		if (!(SetDayS > 0.0)) { return D; }
+		const bool bPrograde = std::cos(P.Inc) >= 0.0;
+		if (bSetDay)
+		{
+			D.bSet = true;
+			D.SolarDayS = SetDayS;
+			D.PeriodS = SiderealPeriodS(SetDayS, P.PeriodS, bPrograde);
+			return D;
+		}
+		const bool bRocky = P.Type == EPlanetType::Rocky;
+		const double LockS = SpinConst::EarthDayS * (bRocky ? SpinConst::RockyLockOrbitDays : SpinConst::GiantLockOrbitDays);
+		D.Phase0 = double(UniHlsl::Uni_RollRange(P.Seed, ChannelId("PLANET_SPIN_PHASE"), 0.0f, 1.0f, 1.0f, 0.0f)) * SpinConst::TwoPi;
+		if (bPrograde && P.PeriodS > 0.0 && P.PeriodS < LockS)
+		{
+			D.bLocked = true;
+			D.PeriodS = P.PeriodS;
+			return D;
+		}
+		const double MinH = bRocky ? SpinConst::RockyDayMinH : SpinConst::GiantDayMinH;
+		const double MaxH = bRocky ? SpinConst::RockyDayMaxH : SpinConst::GiantDayMaxH;
+		const double U = double(UniHlsl::Uni_RollRange(P.Seed, ChannelId("PLANET_DAY"), 0.0f, 1.0f, 1.0f, 0.0f));
+		D.SolarDayS = SpinConst::HourS * MinH * std::exp(U * std::log(MaxH / MinH));
+		D.PeriodS = SiderealPeriodS(D.SolarDayS, P.PeriodS, bPrograde);
+		return D;
+	}
+
 	/** A planet's turn about +Z at time TimeS (s; UniverseTime): Phase0 at t = 0, one turn a
 	 *  PeriodS. The period's whole turns are taken out in double first (fmod is exact), so the angle
 	 *  keeps full precision at any time. A period of 0 or less: no spin. */
@@ -76,6 +136,12 @@ namespace UniCore
 		if (!(PeriodS > 0.0)) { return WrapAngle(Phase0); }
 		const double InTurn = std::fmod(TimeS, PeriodS);
 		return WrapAngle(Phase0 + SpinConst::TwoPi * (InTurn / PeriodS));
+	}
+
+	/** D-306: a planet's turn at TimeS for its day. */
+	inline double PlanetSpinAt(const FPlanetDay& D, double TimeS)
+	{
+		return D.PeriodS > 0.0 ? SpinAngle(TimeS, D.PeriodS, D.Phase0) : 0.0;
 	}
 
 	/** The world's turn against the universe's axes (see the header). */
